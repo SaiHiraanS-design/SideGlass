@@ -49,8 +49,8 @@ final class CursorPosition {
     }
 }
 
-/// What the cursor looks like: arrow, text bar, hand and so on. AppKit needs this on the main thread.
-@MainActor final class CursorShape: NSObject {
+/// What the cursor looks like: arrow, text bar, hand and so on. Create and use it on the main thread, like the window.
+final class CursorShape: NSObject {
     private let session: Session
     private let displayID: CGDirectDisplayID
     private var timer: Timer?
