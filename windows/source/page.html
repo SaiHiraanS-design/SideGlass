@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>SideGlass</title>
+<style>
+  :root { color-scheme: dark; --ink:#e9edf1; --dim:#93a0ab; --line:#2c353d; --panel:#171c21; --go:#7fd1b9; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#0e1114; color:var(--ink); font:16px/1.5 "Segoe UI", system-ui, sans-serif; }
+  canvas { position:fixed; inset:0; width:100vw; height:100vh; object-fit:contain; background:#000; display:none; }
+  body.live canvas { display:block; }
+  body.live #setup { display:none; }
+  body.quiet { cursor:none; }
+  #setup { height:100%; display:grid; place-items:center; padding:24px; }
+  form { width:min(420px,100%); }
+  h1 { font-size:28px; font-weight:600; margin:0 0 4px; }
+  #msg { color:var(--dim); margin:0 0 28px; min-height:3em; }
+  label { display:block; margin:0 0 6px; color:var(--dim); font-size:14px; }
+  input, select { width:100%; padding:12px 14px; margin:0 0 20px; font:inherit; color:inherit; background:var(--panel); border:1px solid var(--line); border-radius:8px; }
+  #code { font:600 22px/1.3 Consolas, monospace; letter-spacing:.06em; text-transform:uppercase; }
+  :focus-visible { outline:2px solid var(--go); outline-offset:2px; }
+  button { font:inherit; padding:10px 18px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:inherit; cursor:pointer; }
+  button.main { background:var(--go); border-color:var(--go); color:#0d1f1a; font-weight:600; }
+  .row { display:flex; gap:10px; }
+  #bar { position:fixed; top:14px; left:50%; transform:translateX(-50%); display:none; align-items:center; gap:12px; padding:8px 8px 8px 18px; background:#171c21f2; border:1px solid var(--line); border-radius:12px; font-size:14px; white-space:nowrap; }
+  #bar button { padding:6px 12px; }
+  body.live:not(.quiet) #bar { display:flex; }
+  #stats { font-variant-numeric:tabular-nums; min-width:210px; }
+</style>
+<canvas id="screen"></canvas>
+<div id="bar"><span id="stats"></span><button id="full">Full screen</button><button id="leave">Switch Mac</button><button id="exit">Exit</button></div>
+<main id="setup">
+  <form id="form">
+    <h1 id="title">Looking for your Mac</h1>
+    <p id="msg">Open SideGlass on the Mac. Both need to be on the same Wi-Fi.</p>
+    <label for="mac">Mac</label>
+    <select id="mac"></select>
+    <div id="manual"><label for="addr">Address shown on the Mac</label><input id="addr" placeholder="192.168.1.20" autocomplete="off" spellcheck="false"></div>
+    <label for="code">Code shown on the Mac</label>
+    <input id="code" placeholder="ABCD-EFGH-JKLM" maxlength="20" autocomplete="off" spellcheck="false">
+    <div class="row"><button class="main">Connect</button><button type="button" id="exit2">Exit</button></div>
+  </form>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const canvas = $('screen');
+// "desynchronized" lets the picture skip a step on its way to the screen.
+const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+let ws, decoder, codec, needKey = true, soft = false, shown = 0, fps = 0, last = {};
+
+const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+const even = v => 2 * Math.round(v / 2);
+const tellSize = () => send({ t: 'screen', w: even(screen.width * devicePixelRatio), h: even(screen.height * devicePixelRatio) });
+
+// ---- video ----
+function setUp() {
+  if (decoder && decoder.state !== 'closed') decoder.close();
+  needKey = true;
+  const mine = decoder = new VideoDecoder({
+    output(f) {
+      if (canvas.width !== f.displayWidth || canvas.height !== f.displayHeight) {
+        canvas.width = f.displayWidth; canvas.height = f.displayHeight;
+      }
+      ctx.drawImage(f, 0, 0);
+      const n = Math.round(f.timestamp / 1000);
+      f.close();
+      shown++;
+      send({ t: 'ack', n });           // tells the Mac this frame is on the screen
+    },
+    error() {
+      if (decoder !== mine) return;
+      soft = !soft;                    // the graphics decoder failed: try the other kind
+      setUp();
+      send({ t: 'key' });
+    }
+  });
+  decoder.configure({ codec, optimizeForLatency: true, hardwareAcceleration: soft ? 'prefer-software' : 'no-preference' });
+}
+function video(buf) {
+  const v = new DataView(buf), key = v.getUint8(0) === 1, n = v.getUint32(1);
+  if (!codec || !decoder || decoder.state !== 'configured') return;
+  if (needKey && !key) return send({ t: 'key' });
+  needKey = false;
+  decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: n * 1000, data: new Uint8Array(buf, 5) }));
+}
+
+// ---- messages from the program ----
+function open() {
+  ws = new WebSocket(location.href.replace('http', 'ws') + 'ws');
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = tellSize;
+  ws.onclose = () => { document.body.classList.remove('live'); setTimeout(open, 1000); };
+  ws.onmessage = e => {
+    if (typeof e.data !== 'string') return video(e.data);
+    const m = JSON.parse(e.data);
+    if (m.t === 'config') { codec = m.codec; setUp(); }
+    else if (m.t === 'stats') last = m;
+    else if (m.t === 'macs') listMacs(m.macs);
+    else if (m.t === 'state') state(m);
+  };
+}
+function state(m) {
+  const live = m.s === 'live';
+  if (live) { codec = null; needKey = true; last = {}; wake(); }
+  document.body.classList.toggle('live', live);
+  if (live) return;
+  if (m.s === 'connecting') { $('title').textContent = 'Connecting'; if (m.msg) $('msg').textContent = m.msg; }
+  else { $('title').textContent = 'Connect to your Mac'; $('msg').textContent = m.msg || 'Type the code shown in SideGlass on the Mac. You only do this once.'; }
+}
+let known = '';
+function listMacs(macs) {
+  const now = JSON.stringify(macs);
+  if (now === known) return;
+  if (known === '' || known === '[]') {
+    if (macs.length && $('title').textContent.startsWith('Looking')) state({ s: 'idle' });
+  }
+  known = now;
+  const s = $('mac'), was = s.value;
+  s.replaceChildren(...macs.map(m => { const o = new Option(m.name, m.id); o.dataset.addr = m.addr; if (m.saved) o.dataset.saved = 1; return o; }), new Option('Type an address instead', ''));
+  if (was && [...s.options].some(o => o.value === was)) s.value = was;
+  manual();
+}
+const manual = () => {
+  const o = $('mac').selectedOptions[0];
+  $('manual').hidden = $('mac').value !== '';
+  $('code').placeholder = o && o.dataset.saved ? 'Already saved' : 'ABCD-EFGH-JKLM';
+};
+$('mac').onchange = manual;
+$('code').oninput = e => {
+  if (e.inputType && e.inputType.startsWith('delete')) return;
+  const c = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+  e.target.value = c.match(/.{1,4}/g)?.join('-') || '';
+};
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const o = $('mac').selectedOptions[0], id = o ? o.value : '';
+  const addr = id ? o.dataset.addr : $('addr').value.trim(), code = $('code').value;
+  if (!addr) return void ($('msg').textContent = "Type the address shown on the Mac first.");
+  if (!(code === '' && o && o.dataset.saved) && code.replace(/[^A-Za-z0-9]/g, '').length !== 12) return void ($('msg').textContent = 'The code has 12 letters and numbers.');
+  $('msg').textContent = '';
+  full();
+  send({ t: 'connect', id, addr, code });
+};
+$('leave').onclick = () => send({ t: 'leave' });
+$('exit').onclick = $('exit2').onclick = () => { send({ t: 'quit' }); setTimeout(() => window.close(), 50); };
+
+// ---- small comforts ----
+const isFull = () => innerWidth >= screen.width - 2 && innerHeight >= screen.height - 2;
+const full = () => { if (!isFull()) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {}); };
+const fullButton = () => { $('full').hidden = isFull(); };
+$('full').onclick = canvas.onclick = full;
+addEventListener('resize', fullButton); fullButton();
+let lock;
+async function wake() { try { lock = await navigator.wakeLock.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && document.body.classList.contains('live')) wake(); });
+let hide;
+function stir() { document.body.classList.remove('quiet'); clearTimeout(hide); hide = setTimeout(() => document.body.classList.contains('live') && document.body.classList.add('quiet'), 2000); }
+addEventListener('mousemove', stir); addEventListener('keydown', stir);
+setInterval(() => {
+  fps = shown; shown = 0;
+  $('stats').textContent = `${last.ms ?? '–'} ms delay, ${fps} fps, ${last.mbps ?? '–'} Mbps`;
+}, 1000);
+listMacs([]);
+if (!('VideoDecoder' in window)) $('msg').textContent = 'Please update Microsoft Edge, then open SideGlass again.';
+open();
+</script>
+</html>
