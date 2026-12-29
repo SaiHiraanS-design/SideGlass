@@ -24,6 +24,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     private var server: Server!
     private var pipeline: Pipeline?
+    private var shape: CursorShape?
     private var display: SGDisplay?
     private var displayKey = ""
     private var retire: Timer?
@@ -80,6 +81,8 @@ final class Controller: NSObject, NSApplicationDelegate {
     private let live = Locked<Pipeline?>(nil)
     private func setPipeline(_ p: Pipeline?) {
         pipeline = p
+        shape?.stop()
+        shape = nil
         live.value = p
     }
 
@@ -111,6 +114,10 @@ final class Controller: NSObject, NSApplicationDelegate {
         p.onStats = { [weak self] st in DispatchQueue.main.async { self?.showStats(st, for: s) } }
         p.onFailure = { [weak self] m in DispatchQueue.main.async { self?.show(problem: m) } }
         setPipeline(p)
+        if h.drawsCursor == true {
+            shape = CursorShape(session: s, displayID: d.displayID)
+            shape?.start()
+        }
         if activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Showing the second screen")
         }

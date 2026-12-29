@@ -11,7 +11,7 @@ enum Wire {
     static let magic = Data("SGL1".utf8)
     static let maxRecord = 16 << 20
 
-    enum FromMac: UInt8 { case welcome = 1, video = 2, ping = 3, stats = 4 }
+    enum FromMac: UInt8 { case welcome = 1, video = 2, ping = 3, stats = 4, cursor = 5, cursorImage = 6 }
     enum FromLaptop: UInt8 { case hello = 10, ack = 11, needKeyframe = 12, ping = 13 }
 
     static let alphabet = Array("ABCDEFGHJKMNPQRSTUVWXYZ23456789")
@@ -32,6 +32,7 @@ struct Hello: Codable {
     var name: String
     var width: Int
     var height: Int
+    var drawsCursor: Bool?      // missing from the first version, which expects the cursor in the video
 
     /// Video encoders need even sizes, and a broken value must not reach the display system.
     var isSane: Bool {
@@ -40,6 +41,8 @@ struct Hello: Codable {
 }
 
 struct Welcome: Codable { var name: String; var width: Int; var height: Int; var fps: Int }
+/// Sizes are fractions of the screen's width, so they fit any resolution.
+struct CursorImage: Codable { var png: Data; var width: Double; var height: Double; var hotX: Double; var hotY: Double }
 struct Stats: Codable { var ms: Int; var mbps: Double }
 
 func be32(_ v: UInt32) -> Data { withUnsafeBytes(of: v.bigEndian) { Data($0) } }

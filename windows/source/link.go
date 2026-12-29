@@ -24,6 +24,7 @@ const (
 	maxRecord = 16 << 20
 
 	macWelcome, macVideo, macPing, macStats = 1, 2, 3, 4
+	macCursor, macCursorImage               = 5, 6
 	pcHello, pcAck, pcNeedKey, pcPing       = 10, 11, 12, 13
 )
 
@@ -60,6 +61,8 @@ type hello struct {
 	Name   string `json:"name"`
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
+	// The Mac then sends the cursor separately, which is much quicker than inside the video.
+	DrawsCursor bool `json:"drawsCursor"`
 }
 
 func cleanCode(s string) string {

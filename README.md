@@ -2,7 +2,7 @@
 
 Uses a Windows laptop as a second screen for a Mac, over Wi-Fi.
 
-**Status:** first version. The connection and video display are tested, but it has not yet been tried on many Macs or laptops.
+**Status:** early version, not yet tried on many Macs or laptops.
 
 ## Set up (once)
 
@@ -22,7 +22,7 @@ The app is built on your own Mac, so macOS normally has no downloaded app to war
 1. Download `windows/SideGlass.exe` from this page and open it. It is not signed, so Windows may show a warning: choose More info, then Run anyway. Or build it yourself, as shown at the end.
 2. Type the 12-character code from the Mac. Next time it connects by itself.
 
-**Update the Mac app:** run `git pull` and `bash mac/build.command` in the SideGlass folder, then allow Screen Recording again.
+**Update:** run `git pull` and `bash mac/build.command` in the SideGlass folder, then allow Screen Recording again. Download the new `SideGlass.exe` too.
 
 Drag Mac windows onto the laptop. Set which side it sits on in System Settings > Displays.
 Move the mouse on the laptop to see the delay, or to exit.
@@ -44,6 +44,8 @@ Move the mouse on the laptop to see the delay, or to exit.
 
     Extra screen -> capture -> H.264 chip -> encrypted Wi-Fi -> H.264 chip -> laptop screen
          Mac          Mac         Mac                            laptop
+
+The cursor does not travel in the video. The Mac sends its position 120 times a second and the laptop draws it.
 
 The laptop confirms every frame it shows. The Mac allows only 3 unconfirmed frames (5 at 120 fps) and skips
 the rest, so delay cannot pile up. It also lowers quality when Wi-Fi slows, and sharpens the picture when the screen is still.

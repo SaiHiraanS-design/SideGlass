@@ -28,8 +28,8 @@ cat > "$A/Contents/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>SideGlass</string>
 <key>CFBundleIconFile</key><string>SideGlass</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>1.1</string>
+<key>CFBundleVersion</key><string>2</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>SideGlass sends your second screen to your Windows laptop over your own network.</string>

@@ -206,7 +206,7 @@ func (p *program) run() {
 func (p *program) watch(t *target) (began bool, err error) {
 	name, _ := os.Hostname()
 	p.mu.Lock()
-	h := hello{Name: name, Width: p.w, Height: p.h}
+	h := hello{Name: name, Width: p.w, Height: p.h, DrawsCursor: true}
 	p.mu.Unlock()
 	l, err := dial(net.JoinHostPort(t.addr, fmt.Sprint(port)), t.code, h)
 	if err != nil {
@@ -223,6 +223,8 @@ func (p *program) watch(t *target) (began bool, err error) {
 		p.link = nil
 		p.mu.Unlock()
 	}()
+	// The Mac answers each ping. This steady trickle stops both Wi-Fi chips from dozing between
+	// movements, which would delay the first frames by up to a tenth of a second.
 	go func() {
 		for {
 			if l.send(pcPing, nil) != nil {
@@ -231,10 +233,11 @@ func (p *program) watch(t *target) (began bool, err error) {
 			select {
 			case <-stop:
 				return
-			case <-time.After(time.Second):
+			case <-time.After(20 * time.Millisecond):
 			}
 		}
 	}()
+	defer steadyWiFi()()
 
 	paired, codec := false, ""
 	for {
@@ -258,6 +261,16 @@ func (p *program) watch(t *target) (began bool, err error) {
 			if json.Unmarshal(m[1:], &w) == nil {
 				w["t"], w["s"] = "state", "live"
 				p.tell(w)
+			}
+		case macCursor:
+			if len(m) == 6 {
+				p.tell(map[string]any{"t": "at", "on": m[1] == 1, "x": binary.BigEndian.Uint16(m[2:]), "y": binary.BigEndian.Uint16(m[4:])})
+			}
+		case macCursorImage:
+			var c map[string]any
+			if json.Unmarshal(m[1:], &c) == nil {
+				c["t"] = "cursor"
+				p.tell(c)
 			}
 		case macStats:
 			var s map[string]any
@@ -354,7 +367,7 @@ func main() {
 	if err != nil {
 		base = os.TempDir()
 	}
-	p := &program{dir: filepath.Join(base, "SideGlass"), codes: map[string]string{}, quit: make(chan struct{})}
+	p := &program{dir: filepath.Join(base, "SideGlass"), codes: map[string]string{}, finder: finder{macs: map[string]mac{}}, quit: make(chan struct{})}
 	os.MkdirAll(p.dir, 0o700)
 	if b, err := os.ReadFile(p.file()); err == nil {
 		json.Unmarshal(b, &p.codes)

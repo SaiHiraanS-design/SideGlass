@@ -26,6 +26,9 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
     private var polish = 0              // extra passes sent since the screen stopped moving
     private var lastEncode = 0.0
     private var lastSecond = 0.0
+    private var lastAdjust = 0.0
+    private var sent = 0, skipped = 0   // since lastAdjust
+    private var cursor: CursorPosition?
     private var stopped = false
 
     private static let polishPasses = 8
@@ -62,7 +65,8 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
         c.colorSpaceName = CGColorSpace.sRGB
         c.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         c.queueDepth = 5
-        c.showsCursor = true
+        let laptopDrawsCursor = session.hello.drawsCursor ?? false
+        c.showsCursor = !laptopDrawsCursor
         let s = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: c, delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: q)
 
@@ -75,6 +79,10 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
             t.setEventHandler { [weak self] in self?.tick() }
             t.resume()
             ticker = t
+            if laptopDrawsCursor {
+                cursor = CursorPosition(session: session, displayID: displayID)
+                cursor?.start()
+            }
             return false
         }
         if cancelled { return }
@@ -88,6 +96,7 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
         q.async { [self] in
             stopped = true
             ticker?.cancel(); ticker = nil
+            cursor?.stop(); cursor = nil
             encoder = nil
             latest = nil
             let s = stream
@@ -105,6 +114,7 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
         guard type == .screen, !stopped, let picture = CMSampleBufferGetImageBuffer(sample) else { return }
         let info = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]]
         guard let raw = info?.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete else { return }
+        if fresh { skipped += 1 }       // the previous picture never got its turn
         latest = picture
         fresh = true
         polish = 0
@@ -119,6 +129,7 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
     private func pump() {
         guard fresh, gate.hasRoom else { return }
         fresh = false
+        sent += 1
         encodeLatest()
     }
 
@@ -150,10 +161,15 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
             polish += 1
             encodeLatest()
         }
+        if t - lastAdjust >= BitratePilot.interval {
+            lastAdjust = t
+            if let b = pilot.adjust(delay: gate.takeRecent(), sent: sent, skipped: skipped) { encoder?.setBitrate(b) }
+            sent = 0
+            skipped = 0
+        }
         if t - lastSecond >= 1 {
             let mbps = Double(session.takeByteCount() * 8) / 1e6 / (t - lastSecond)
             lastSecond = t
-            if let b = pilot.adjust(delay: gate.smoothed) { encoder?.setBitrate(b) }
             let s = Stats(ms: Int(gate.smoothed * 1000), mbps: (mbps * 10).rounded() / 10)
             session.send(.stats, json: s)
             onStats(s)

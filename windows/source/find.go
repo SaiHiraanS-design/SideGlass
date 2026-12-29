@@ -65,7 +65,6 @@ func broadcasts() []net.IP {
 }
 
 func (f *finder) run() {
-	f.macs = map[string]mac{}
 	for {
 		if c, err := net.ListenUDP("udp4", nil); err == nil {
 			f.search(c)
