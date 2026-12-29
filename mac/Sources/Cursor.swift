@@ -31,7 +31,7 @@ final class CursorPosition {
     func stop() { timer?.cancel(); timer = nil }
 
     private func send() {
-        if ticks % 60 == 0 { bounds = CGDisplayBounds(displayID) }      // the arrangement can change
+        if ticks % 12 == 0 { bounds = CGDisplayBounds(displayID) }      // the arrangement can change
         ticks += 1
         guard bounds.width > 0, let at = CGEvent(source: nil)?.location else { return }
         let message = CursorPosition.encode(x: Double((at.x - bounds.minX) / bounds.width),
@@ -55,6 +55,7 @@ final class CursorShape: NSObject {
     private let displayID: CGDirectDisplayID
     private var timer: Timer?
     private var lastPNG = Data()
+    private var lastWidth = 0.0
 
     init(session: Session, displayID: CGDirectDisplayID) {
         self.session = session
@@ -73,8 +74,9 @@ final class CursorShape: NSObject {
     @objc private func check() {
         let screen = CGDisplayBounds(displayID)
         guard screen.width > 0, let at = CGEvent(source: nil)?.location, screen.contains(at) || lastPNG.isEmpty else { return }
-        guard let image = current(screenWidth: Double(screen.width)), image.png != lastPNG else { return }
+        guard let image = current(screenWidth: Double(screen.width)), image.png != lastPNG || Double(screen.width) != lastWidth else { return }
         lastPNG = image.png
+        lastWidth = Double(screen.width)
         session.send(.cursorImage, json: image)
     }
 

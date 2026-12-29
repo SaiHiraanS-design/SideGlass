@@ -71,3 +71,14 @@ struct BitratePilot {
         return current == old ? nil : current
     }
 }
+
+/// The text sizes to offer for a laptop screen, biggest text first. macOS draws at twice these numbers and the
+/// picture is shrunk to the laptop's pixels. The first size on a high-resolution laptop needs no shrinking at
+/// all, so it is the sharpest. The next ones are shrunk only a little, which keeps thin lines nearly even.
+func screenSizes(width: Int, height: Int) -> [(width: Int, height: Int)] {
+    let shrink = width >= 2400 ? [1.0, 1.125, 1.25] : [1.25, 1.5, 2.0]
+    return shrink.map { r -> (width: Int, height: Int) in
+        let w = Int((Double(width) * r / 4).rounded()) * 2
+        return (w, Int((Double(w) * Double(height) / Double(width) / 2).rounded()) * 2)
+    }
+}

@@ -28,8 +28,14 @@
     CGVirtualDisplay *_display;
 }
 
-- (nullable instancetype)initWithName:(NSString *)name width:(int32_t)w height:(int32_t)h fps:(int32_t)fps {
+- (nullable instancetype)initWithName:(NSString *)name widths:(NSArray<NSNumber *> *)widths heights:(NSArray<NSNumber *> *)heights fps:(int32_t)fps {
     if (!(self = [super init])) return nil;
+    if (widths.count == 0 || widths.count != heights.count) return nil;
+    int32_t w = 0, h = 0;           // the largest size
+    for (NSUInteger i = 0; i < widths.count; i++) {
+        w = MAX(w, widths[i].intValue);
+        h = MAX(h, heights[i].intValue);
+    }
     Class Display = NSClassFromString(@"CGVirtualDisplay");
     Class Descriptor = NSClassFromString(@"CGVirtualDisplayDescriptor");
     Class Settings = NSClassFromString(@"CGVirtualDisplaySettings");
@@ -42,14 +48,14 @@
         d.name = name;
         d.maxPixelsWide = (unsigned int)w * 2;
         d.maxPixelsHigh = (unsigned int)h * 2;
-        d.sizeInMillimeters = CGSizeMake(w * 25.4 / 110.0, h * 25.4 / 110.0);
+        d.sizeInMillimeters = CGSizeMake(w * 25.4 / 140.0, h * 25.4 / 140.0);
         d.redPrimary = CGPointMake(0.640, 0.330);
         d.greenPrimary = CGPointMake(0.300, 0.600);
         d.bluePrimary = CGPointMake(0.150, 0.060);
         d.whitePoint = CGPointMake(0.3127, 0.3290);
         d.vendorID = 0x5347;
-        d.productID = 0x0001;
-        d.serialNum = (unsigned int)w;   // one per size, so macOS remembers where you placed the screen
+        d.productID = 0x0003;
+        d.serialNum = (unsigned int)w;   // stays the same so macOS remembers where you placed the screen
 
         _display = [[Display alloc] initWithDescriptor:d];
         if (!_display) return nil;
@@ -57,7 +63,12 @@
         // hiDPI = every point is drawn with 2 x 2 pixels, like a MacBook's own screen.
         CGVirtualDisplaySettings *s = [[Settings alloc] init];
         s.hiDPI = 1;
-        s.modes = @[[[Mode alloc] initWithWidth:(NSUInteger)w height:(NSUInteger)h refreshRate:fps]];
+        NSMutableArray *modes = [NSMutableArray array];
+        for (NSUInteger i = 0; i < widths.count; i++) {
+            [modes addObject:[[Mode alloc] initWithWidth:widths[i].unsignedIntegerValue
+                                                  height:heights[i].unsignedIntegerValue refreshRate:fps]];
+        }
+        s.modes = modes;
         if (![_display applySettings:s] || _display.displayID == 0) return nil;
         _displayID = _display.displayID;
     } @catch (NSException *e) {

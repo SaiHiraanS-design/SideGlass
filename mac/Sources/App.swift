@@ -28,7 +28,8 @@ final class Controller: NSObject, NSApplicationDelegate {
     private var shape: CursorShape?
     private var display: SGDisplay?
     private var displayKey = ""
-    private var displayWidth = 0
+    private var sizes: [(width: Int, height: Int)] = []
+    private var oneSizeOnly = false     // the fallback when macOS won't switch sizes on a live screen
     private var sharpen: Timer?
     private var sharpenTries = 0
     private var retire: Timer?
@@ -48,12 +49,8 @@ final class Controller: NSObject, NSApplicationDelegate {
         store.set(c, forKey: "id")
         return c
     }
-    /// How wide the extra screen is in points. Fewer points means bigger text and buttons.
-    private static let widths = [1280, 1440, 1680, 1920]
-    private var points: Int {
-        let w = store.integer(forKey: "points")
-        return Controller.widths.contains(w) ? w : 1440
-    }
+    /// 0 = large text (also the sharpest on a high-resolution laptop), 1 = medium, 2 = small.
+    private var textSize: Int { min(max(store.integer(forKey: "textSize"), 0), 2) }
     private var fps: Int { store.integer(forKey: "fps") == 120 ? 120 : 60 }
 
     // MARK: launch
@@ -109,23 +106,22 @@ final class Controller: NSObject, NSApplicationDelegate {
         retire?.invalidate()
 
         let h = s.hello
-        let wide = min(points, h.width) / 2 * 2, high = wide * h.height / h.width / 2 * 2
-        let key = "\(wide)x\(high)@\(fps)"
+        sizes = screenSizes(width: h.width, height: h.height)
+        let wanted = sizes[textSize]
+        let key = "\(h.width)x\(h.height)@\(fps)" + (oneSizeOnly ? " \(wanted.width)" : "")
         if display == nil || displayKey != key {
             display = nil
-            display = SGDisplay(name: "SideGlass (\(h.name))", width: Int32(wide), height: Int32(high), fps: Int32(fps))
+            let offered = [wanted] + (oneSizeOnly ? [] : sizes.filter { $0.width != wanted.width })
+            display = SGDisplay(name: "SideGlass (\(h.name))", widths: offered.map { NSNumber(value: $0.width) },
+                                heights: offered.map { NSNumber(value: $0.height) }, fps: Int32(fps))
             displayKey = key
-            displayWidth = wide
-            sharpenTries = 0
-            sharpen?.invalidate()
-            sharpen = Timer.scheduledTimer(timeInterval: 0.3, target: self, selector: #selector(useSharpMode), userInfo: nil, repeats: true)
         }
         guard let d = display else {
             s.hangUp()
             return show(problem: "This version of macOS would not add an extra screen.")
         }
         extendIfMirrored(d.displayID)
-        useSharpMode()
+        startResizing()
 
         let p = Pipeline(session: s, displayID: d.displayID, fps: fps)
         p.onStats = { [weak self] st in DispatchQueue.main.async { self?.showStats(st, for: s) } }
@@ -163,17 +159,34 @@ final class Controller: NSObject, NSApplicationDelegate {
         refresh()
     }
 
-    /// Makes sure macOS picked the sharp version of the size, not the blurry one with half the pixels.
-    /// A new screen can take a moment to list its versions, so this is tried a few times.
-    @objc private func useSharpMode() {
+    /// Asks macOS for the chosen text size, in its sharp version, and checks until it has taken effect.
+    /// The screen itself stays connected, so windows keep their places.
+    private func startResizing() {
+        sharpenTries = 0
+        sharpen?.invalidate()
+        sharpen = Timer.scheduledTimer(timeInterval: 0.25, target: self, selector: #selector(resizeStep), userInfo: nil, repeats: true)
+        resizeStep()
+    }
+    @objc private func resizeStep() {
+        guard let id = display?.displayID, textSize < sizes.count else { sharpen?.invalidate(); return }
+        let want = sizes[textSize].width
+        if let now = CGDisplayCopyDisplayMode(id), now.width == want, now.pixelWidth == want * 2 {
+            sharpen?.invalidate()
+            return
+        }
         sharpenTries += 1
-        guard let id = display?.displayID, sharpenTries <= 10 else { sharpen?.invalidate(); return }
-        let want = displayWidth
-        if let now = CGDisplayCopyDisplayMode(id), now.width == want, now.pixelWidth == want * 2 { return }
+        if sharpenTries > 12 {
+            sharpen?.invalidate()
+            if !oneSizeOnly {       // make a new screen that has nothing but this size
+                oneSizeOnly = true
+                server.disconnect()
+            }
+            return
+        }
         let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
         guard let all = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode],
               let sharp = all.first(where: { $0.width == want && $0.pixelWidth == want * 2 }) else { return }
-        CGDisplaySetDisplayMode(id, sharp, nil)
+        if CGDisplaySetDisplayMode(id, sharp, nil) == .success { pipeline?.screenChanged() }
     }
 
     /// macOS sometimes starts a new screen as a copy of the main one.
@@ -214,8 +227,8 @@ final class Controller: NSObject, NSApplicationDelegate {
         speed.target = self
         speed.action = #selector(changeSpeed)
 
-        size.addItems(withTitles: ["Text size: largest", "Text size: large", "Text size: medium", "Text size: small"])
-        size.selectItem(at: Controller.widths.firstIndex(of: points) ?? 1)
+        size.addItems(withTitles: ["Text size: large (sharpest)", "Text size: medium", "Text size: small"])
+        size.selectItem(at: textSize)
         size.target = self
         size.action = #selector(changeSize)
 
@@ -294,8 +307,9 @@ final class Controller: NSObject, NSApplicationDelegate {
         refresh()
     }
     @objc private func changeSize() {
-        store.set(Controller.widths[min(max(size.indexOfSelectedItem, 0), 3)], forKey: "points")
-        server.disconnect()         // the laptop reconnects by itself with the new size
+        store.set(size.indexOfSelectedItem, forKey: "textSize")
+        guard pipeline != nil else { return }
+        if oneSizeOnly { server.disconnect() } else { startResizing() }
     }
     @objc private func changeSpeed() {
         store.set(speed.indexOfSelectedItem == 1 ? 120 : 60, forKey: "fps")

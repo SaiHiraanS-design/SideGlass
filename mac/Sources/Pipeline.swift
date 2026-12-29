@@ -30,6 +30,8 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
     private var sent = 0, skipped = 0   // since lastAdjust
     private var cursor: CursorPosition?
     private var stopped = false
+    private var swapping = false, swapAgain = false
+    private var restarts = 0
 
     private static let polishPasses = 8
 
@@ -47,11 +49,57 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
         let w = session.hello.width, h = session.hello.height
         let made = try Encoder(width: w, height: h, fps: fps, bitrate: pilot.current)
 
-        // A new screen takes a moment to show up in the capture list.
+        let cancelled: Bool = q.sync {
+            if stopped { return true }
+            encoder = made
+            let t = DispatchSource.makeTimerSource(queue: q)
+            t.schedule(deadline: .now() + 0.05, repeating: 0.05)
+            t.setEventHandler { [weak self] in self?.tick() }
+            t.resume()
+            ticker = t
+            if session.hello.drawsCursor ?? false {
+                cursor = CursorPosition(session: session, displayID: displayID)
+                cursor?.start()
+            }
+            swapping = true
+            return false
+        }
+        if cancelled { return }
+        session.send(.welcome, json: Welcome(name: Host.current().localizedName ?? "Mac", width: w, height: h, fps: fps))
+        try await capture()
+    }
+
+    /// Call after the extra screen changed size. The laptop keeps showing the last picture meanwhile.
+    func screenChanged() {
+        q.async { [self] in
+            swapAgain = true
+            beginSwap()
+        }
+    }
+
+    private func beginSwap() {      // on q
+        guard !swapping, !stopped, encoder != nil else { return }
+        swapping = true
+        swapAgain = false
+        let old = stream
+        stream = nil                // pictures from the old capture are ignored from here on
+        Task {
+            try? await old?.stopCapture()
+            do { try await capture() } catch {
+                onFailure(error.localizedDescription)
+                session.hangUp()    // the laptop reconnects and everything starts afresh
+            }
+        }
+    }
+
+    /// Finds the extra screen and starts filming it.
+    private func capture() async throws {
+        let w = session.hello.width, h = session.hello.height
         var found: SCDisplay?
         for _ in 0..<40 where found == nil {
+            // A new or resized screen takes a moment to show up correctly in the list.
             let all = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            found = all.displays.first { $0.displayID == displayID }
+            found = all.displays.first { $0.displayID == displayID && $0.width == Int(CGDisplayBounds(displayID).width) }
             if found == nil { try await Task.sleep(nanoseconds: 150_000_000) }
         }
         guard let display = found else { throw Problem("macOS added the screen but would not let SideGlass see it.") }
@@ -65,31 +113,22 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
         c.colorSpaceName = CGColorSpace.sRGB
         c.colorMatrix = CGDisplayStream.yCbCrMatrix_ITU_R_709_2
         c.queueDepth = 5
-        let laptopDrawsCursor = session.hello.drawsCursor ?? false
-        c.showsCursor = !laptopDrawsCursor
+        c.showsCursor = !(session.hello.drawsCursor ?? false)
         let s = SCStream(filter: SCContentFilter(display: display, excludingWindows: []), configuration: c, delegate: self)
         try s.addStreamOutput(self, type: .screen, sampleHandlerQueue: q)
-
         let cancelled: Bool = q.sync {
-            if stopped { return true }
-            encoder = made
-            stream = s
-            let t = DispatchSource.makeTimerSource(queue: q)
-            t.schedule(deadline: .now() + 0.05, repeating: 0.05)
-            t.setEventHandler { [weak self] in self?.tick() }
-            t.resume()
-            ticker = t
-            if laptopDrawsCursor {
-                cursor = CursorPosition(session: session, displayID: displayID)
-                cursor?.start()
-            }
-            return false
+            if !stopped { stream = s }
+            return stopped
         }
         if cancelled { return }
-        session.send(.welcome, json: Welcome(name: Host.current().localizedName ?? "Mac", width: w, height: h, fps: fps))
         try await s.startCapture()
-        // The laptop can vanish while capture is still starting.
-        if q.sync(execute: { stopped }) { try? await s.stopCapture() }
+        // The laptop can vanish, or the size can change again, while capture is starting.
+        let late: Bool = q.sync {
+            swapping = false
+            if !stopped, swapAgain { beginSwap() }
+            return stopped
+        }
+        if late { try? await s.stopCapture() }
     }
 
     func stop() {
@@ -111,7 +150,7 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
     // MARK: on q
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .screen, !stopped, let picture = CMSampleBufferGetImageBuffer(sample) else { return }
+        guard type == .screen, !stopped, stream === self.stream, let picture = CMSampleBufferGetImageBuffer(sample) else { return }
         let info = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]]
         guard let raw = info?.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete else { return }
         if fresh { skipped += 1 }       // the previous picture never got its turn
@@ -122,8 +161,14 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        onFailure("Screen capture stopped: \(error.localizedDescription)")
-        session.hangUp()
+        q.async { [self] in
+            guard !stopped, stream === self.stream else { return }      // an old capture ending is normal
+            restarts += 1
+            // macOS ends the capture when a screen changes size. Start it again without bothering anyone.
+            if restarts <= 5, !swapping { return beginSwap() }
+            onFailure("Screen capture stopped: \(error.localizedDescription)")
+            session.hangUp()
+        }
     }
 
     private func pump() {
@@ -170,6 +215,7 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
         if t - lastSecond >= 1 {
             let mbps = Double(session.takeByteCount() * 8) / 1e6 / (t - lastSecond)
             lastSecond = t
+            if restarts > 0, !swapping, Int(t) % 10 == 0 { restarts -= 1 }
             let s = Stats(ms: Int(gate.smoothed * 1000), mbps: (mbps * 10).rounded() / 10)
             session.send(.stats, json: s)
             onStats(s)

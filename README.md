@@ -27,7 +27,7 @@ The app is built on your own Mac, so macOS normally has no downloaded app to war
 Drag Mac windows onto the laptop. Set which side it sits on in System Settings > Displays.
 Move the mouse on the laptop to see the delay, or to exit.
 
-- **Everything too small or too big?** Change Text size in the SideGlass window on the Mac.
+- **Everything too small or too big?** Change Text size in the SideGlass window on the Mac. Large is the sharpest on a 2560-pixel-wide or bigger laptop screen.
 - **Lock the laptop:** press **L** on its keyboard. Alt+Tab, the Windows key and the mouse then can't switch away from the Mac's screen. Hold **L** for a second to unlock. Holding Esc also unlocks.
 
 ## Getting the lowest delay

@@ -58,6 +58,17 @@ const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
 const even = v => 2 * Math.round(v / 2);
 const tellSize = () => send({ t: 'screen', w: even(screen.width * devicePixelRatio), h: even(screen.height * devicePixelRatio) });
 
+// With Windows scaling at, say, 150%, "full width" comes out half a pixel too wide, and stretching
+// the picture by even that much blurs all text. So give it exactly one screen pixel per video pixel.
+function fit() {
+  const d = devicePixelRatio, exact = Math.abs(innerWidth * d - canvas.width) <= 2 && Math.abs(innerHeight * d - canvas.height) <= 2;
+  canvas.style.width = exact ? canvas.width / d + 'px' : '';
+  canvas.style.height = exact ? canvas.height / d + 'px' : '';
+  canvas.style.objectFit = exact ? 'fill' : '';
+  canvas.style.imageRendering = exact ? 'pixelated' : '';     // no smoothing when pixels match one to one
+}
+addEventListener('resize', fit);
+
 // ---- video ----
 function setUp() {
   if (decoder && decoder.state !== 'closed') decoder.close();
@@ -66,6 +77,7 @@ function setUp() {
     output(f) {
       if (canvas.width !== f.displayWidth || canvas.height !== f.displayHeight) {
         canvas.width = f.displayWidth; canvas.height = f.displayHeight;
+        fit();
         drawPointer();
       }
       ctx.drawImage(f, 0, 0);
