@@ -9,6 +9,8 @@ import (
 	"os/exec"
 )
 
+func keepOnTop(bool) {}
+
 func steadyWiFi() func() { return func() {} }
 
 func alert(s string) { fmt.Println(s) }

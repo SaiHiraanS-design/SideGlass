@@ -25,11 +25,16 @@
   #bar { position:fixed; top:14px; left:50%; transform:translateX(-50%); display:none; align-items:center; gap:12px; padding:8px 8px 8px 18px; background:#171c21f2; border:1px solid var(--line); border-radius:12px; font-size:14px; white-space:nowrap; }
   #bar button { padding:6px 12px; }
   body.live:not(.quiet) #bar { display:flex; }
+  body.locked #bar { display:none !important; }
+  #note { position:fixed; bottom:48px; left:50%; transform:translateX(-50%); padding:10px 18px; background:#171c21f2; border:1px solid var(--line); border-radius:12px; opacity:0; transition:opacity .25s; pointer-events:none; }
+  #note.show { opacity:1; }
+  @media (prefers-reduced-motion: reduce) { #note { transition:none; } }
   #stats { font-variant-numeric:tabular-nums; min-width:210px; }
 </style>
 <canvas id="screen"></canvas>
 <img id="ptr" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 24'%3E%3Cpath d='M1 1v18l4.5-4.2 3 7 3-1.3-3-6.8H15z' fill='%23000' stroke='%23fff' stroke-width='1.5'/%3E%3C/svg%3E">
-<div id="bar"><span id="stats"></span><button id="full">Full screen</button><button id="leave">Switch Mac</button><button id="exit">Exit</button></div>
+<div id="bar"><span id="stats"></span><button id="lock">Lock (L)</button><button id="full">Full screen</button><button id="leave">Switch Mac</button><button id="exit">Exit</button></div>
+<div id="note" role="status"></div>
 <main id="setup">
   <form id="form">
     <h1 id="title">Looking for your Mac</h1>
@@ -126,6 +131,7 @@ function state(m) {
   if (live) { codec = null; needKey = true; last = {}; wake(); }
   document.body.classList.toggle('live', live);
   if (!live) ptr.on = false;
+  if (m.s === 'idle') unlock();
   drawPointer();
   if (live) return;
   if (m.s === 'connecting') { $('title').textContent = 'Connecting'; if (m.msg) $('msg').textContent = m.msg; }
@@ -168,17 +174,57 @@ $('form').onsubmit = e => {
 $('leave').onclick = () => send({ t: 'leave' });
 $('exit').onclick = $('exit2').onclick = () => { send({ t: 'quit' }); setTimeout(() => window.close(), 50); };
 
+// ---- lock: Windows shortcuts stop working, so nothing can switch away by accident ----
+const live = () => document.body.classList.contains('live');
+let locked = false, holding, noteTimer;
+function note(text) {
+  $('note').textContent = text; $('note').classList.add('show');
+  clearTimeout(noteTimer); noteTimer = setTimeout(() => $('note').classList.remove('show'), 2500);
+}
+async function lock() {
+  if (locked || !live()) return;
+  try {
+    // The browser only hands over Alt+Tab and the Windows key in this kind of full screen.
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    await navigator.keyboard.lock();
+    // Answering the browser's one-time question can leave full screen.
+    if (!document.fullscreenElement) return note('Allowed. Press L once more to lock.');
+  } catch { return note('Could not lock. Click the picture once and try again.'); }
+  locked = true;
+  document.body.classList.add('locked', 'quiet');
+  send({ t: 'lock', on: true });
+  note('Locked. Hold L for one second to unlock.');
+}
+function unlock() {
+  if (!locked) return;
+  locked = false;
+  navigator.keyboard.unlock();
+  document.body.classList.remove('locked');
+  send({ t: 'lock', on: false });
+  note('Unlocked');
+}
+addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) unlock(); });
+addEventListener('keydown', e => {
+  if (!live()) return;
+  if (locked) e.preventDefault();
+  if (e.code !== 'KeyL' || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (!locked) lock(); else holding = setTimeout(unlock, 1000);
+});
+addEventListener('keyup', e => { if (e.code === 'KeyL') clearTimeout(holding); });
+addEventListener('blur', () => clearTimeout(holding));
+$('lock').onclick = lock;
+
 // ---- small comforts ----
 const isFull = () => innerWidth >= screen.width - 2 && innerHeight >= screen.height - 2;
 const full = () => { if (!isFull()) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {}); };
 const fullButton = () => { $('full').hidden = isFull(); };
 $('full').onclick = canvas.onclick = full;
 addEventListener('resize', fullButton); fullButton();
-let lock;
-async function wake() { try { lock = await navigator.wakeLock.request('screen'); } catch {} }
+let awake;
+async function wake() { try { awake = await navigator.wakeLock.request('screen'); } catch {} }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && document.body.classList.contains('live')) wake(); });
 let hide;
-function stir() { document.body.classList.remove('quiet'); clearTimeout(hide); hide = setTimeout(() => document.body.classList.contains('live') && document.body.classList.add('quiet'), 2000); }
+function stir() { if (locked) return; document.body.classList.remove('quiet'); clearTimeout(hide); hide = setTimeout(() => document.body.classList.contains('live') && document.body.classList.add('quiet'), 2000); }
 addEventListener('mousemove', stir); addEventListener('keydown', stir);
 setInterval(() => {
   fps = shown; shown = 0;

@@ -28,14 +28,19 @@ cat > "$A/Contents/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>SideGlass</string>
 <key>CFBundleIconFile</key><string>SideGlass</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.1</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>1.2</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>SideGlass sends your second screen to your Windows laptop over your own network.</string>
 </dict></plist>
 P
-sips -s format icns icon.png --out "$A/Contents/Resources/SideGlass.icns" >/dev/null 2>&1
+I="$W/SideGlass.iconset"; mkdir "$I"
+for s in 16 32 128 256 512; do
+  sips -z $s $s icon.png --out "$I/icon_${s}x${s}.png" >/dev/null 2>&1
+  sips -z $((s * 2)) $((s * 2)) icon.png --out "$I/icon_${s}x${s}@2x.png" >/dev/null 2>&1
+done
+iconutil -c icns "$I" -o "$A/Contents/Resources/SideGlass.icns" || echo "(The icon could not be made. The app still works.)"
 codesign --force --sign - "$A" || { echo "SIGNING FAILED"; exit 1; }
 
 killall SideGlass 2>/dev/null; sleep 0.5

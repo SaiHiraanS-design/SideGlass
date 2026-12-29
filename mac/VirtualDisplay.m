@@ -40,8 +40,8 @@
         CGVirtualDisplayDescriptor *d = [[Descriptor alloc] init];
         d.queue = dispatch_get_main_queue();
         d.name = name;
-        d.maxPixelsWide = (unsigned int)w;
-        d.maxPixelsHigh = (unsigned int)h;
+        d.maxPixelsWide = (unsigned int)w * 2;
+        d.maxPixelsHigh = (unsigned int)h * 2;
         d.sizeInMillimeters = CGSizeMake(w * 25.4 / 110.0, h * 25.4 / 110.0);
         d.redPrimary = CGPointMake(0.640, 0.330);
         d.greenPrimary = CGPointMake(0.300, 0.600);
@@ -49,21 +49,15 @@
         d.whitePoint = CGPointMake(0.3127, 0.3290);
         d.vendorID = 0x5347;
         d.productID = 0x0001;
-        d.serialNum = 1;            // stays the same so macOS remembers where you placed the screen
+        d.serialNum = (unsigned int)w;   // one per size, so macOS remembers where you placed the screen
 
         _display = [[Display alloc] initWithDescriptor:d];
         if (!_display) return nil;
 
-        // Full size first, then two sizes with bigger text for System Settings > Displays.
-        NSMutableArray *modes = [NSMutableArray array];
-        const double steps[] = {1.0, 0.8, 2.0 / 3.0};
-        for (int i = 0; i < 3; i++) {
-            NSUInteger mw = (NSUInteger)(w * steps[i]) & ~1UL, mh = (NSUInteger)(h * steps[i]) & ~1UL;
-            [modes addObject:[[Mode alloc] initWithWidth:mw height:mh refreshRate:fps]];
-        }
+        // hiDPI = every point is drawn with 2 x 2 pixels, like a MacBook's own screen.
         CGVirtualDisplaySettings *s = [[Settings alloc] init];
-        s.hiDPI = 0;
-        s.modes = modes;
+        s.hiDPI = 1;
+        s.modes = @[[[Mode alloc] initWithWidth:(NSUInteger)w height:(NSUInteger)h refreshRate:fps]];
         if (![_display applySettings:s] || _display.displayID == 0) return nil;
         _displayID = _display.displayID;
     } @catch (NSException *e) {

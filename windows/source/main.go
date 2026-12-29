@@ -33,6 +33,7 @@ type command struct {
 	Width  int    `json:"w"`
 	Height int    `json:"h"`
 	Frame  uint32 `json:"n"`
+	On     bool   `json:"on"`
 }
 
 type target struct{ id, name, addr, code string }
@@ -127,6 +128,8 @@ func (p *program) servePage(conn *wsConn) {
 			if l != nil {
 				l.c.Close()
 			}
+		case "lock":
+			go keepOnTop(c.On)
 		case "quit":
 			go p.stop()
 		}

@@ -20,6 +20,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     private let codeLabel = NSTextField(labelWithString: "")
     private let address = NSTextField(labelWithString: "")
     private let speed = NSPopUpButton()
+    private let size = NSPopUpButton()
     private let action = NSButton()
 
     private var server: Server!
@@ -27,6 +28,9 @@ final class Controller: NSObject, NSApplicationDelegate {
     private var shape: CursorShape?
     private var display: SGDisplay?
     private var displayKey = ""
+    private var displayWidth = 0
+    private var sharpen: Timer?
+    private var sharpenTries = 0
     private var retire: Timer?
     private var activity: NSObjectProtocol?
     private var problem: String?
@@ -43,6 +47,12 @@ final class Controller: NSObject, NSApplicationDelegate {
         let c = UUID().uuidString
         store.set(c, forKey: "id")
         return c
+    }
+    /// How wide the extra screen is in points. Fewer points means bigger text and buttons.
+    private static let widths = [1280, 1440, 1680, 1920]
+    private var points: Int {
+        let w = store.integer(forKey: "points")
+        return Controller.widths.contains(w) ? w : 1440
     }
     private var fps: Int { store.integer(forKey: "fps") == 120 ? 120 : 60 }
 
@@ -98,17 +108,24 @@ final class Controller: NSObject, NSApplicationDelegate {
         problem = nil
         retire?.invalidate()
 
-        let h = s.hello, key = "\(h.width)x\(h.height)@\(fps)"
+        let h = s.hello
+        let wide = min(points, h.width) / 2 * 2, high = wide * h.height / h.width / 2 * 2
+        let key = "\(wide)x\(high)@\(fps)"
         if display == nil || displayKey != key {
             display = nil
-            display = SGDisplay(name: "SideGlass (\(h.name))", width: Int32(h.width), height: Int32(h.height), fps: Int32(fps))
+            display = SGDisplay(name: "SideGlass (\(h.name))", width: Int32(wide), height: Int32(high), fps: Int32(fps))
             displayKey = key
+            displayWidth = wide
+            sharpenTries = 0
+            sharpen?.invalidate()
+            sharpen = Timer.scheduledTimer(timeInterval: 0.3, target: self, selector: #selector(useSharpMode), userInfo: nil, repeats: true)
         }
         guard let d = display else {
             s.hangUp()
             return show(problem: "This version of macOS would not add an extra screen.")
         }
         extendIfMirrored(d.displayID)
+        useSharpMode()
 
         let p = Pipeline(session: s, displayID: d.displayID, fps: fps)
         p.onStats = { [weak self] st in DispatchQueue.main.async { self?.showStats(st, for: s) } }
@@ -146,6 +163,19 @@ final class Controller: NSObject, NSApplicationDelegate {
         refresh()
     }
 
+    /// Makes sure macOS picked the sharp version of the size, not the blurry one with half the pixels.
+    /// A new screen can take a moment to list its versions, so this is tried a few times.
+    @objc private func useSharpMode() {
+        sharpenTries += 1
+        guard let id = display?.displayID, sharpenTries <= 10 else { sharpen?.invalidate(); return }
+        let want = displayWidth
+        if let now = CGDisplayCopyDisplayMode(id), now.width == want, now.pixelWidth == want * 2 { return }
+        let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+        guard let all = CGDisplayCopyAllDisplayModes(id, options) as? [CGDisplayMode],
+              let sharp = all.first(where: { $0.width == want && $0.pixelWidth == want * 2 }) else { return }
+        CGDisplaySetDisplayMode(id, sharp, nil)
+    }
+
     /// macOS sometimes starts a new screen as a copy of the main one.
     private func extendIfMirrored(_ id: CGDirectDisplayID) {
         guard CGDisplayIsInMirrorSet(id) != 0 else { return }
@@ -158,7 +188,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     // MARK: window
 
     private func buildWindow() {
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 330),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 366),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "SideGlass"
         window.isReleasedWhenClosed = false
@@ -184,9 +214,14 @@ final class Controller: NSObject, NSApplicationDelegate {
         speed.target = self
         speed.action = #selector(changeSpeed)
 
+        size.addItems(withTitles: ["Text size: largest", "Text size: large", "Text size: medium", "Text size: small"])
+        size.selectItem(at: Controller.widths.firstIndex(of: points) ?? 1)
+        size.target = self
+        size.action = #selector(changeSize)
+
         let buttons = NSStackView(views: [renew, action])
         buttons.orientation = .horizontal
-        let stack = NSStackView(views: [status, detail, caption, codeLabel, address, speed, buttons])
+        let stack = NSStackView(views: [status, detail, caption, codeLabel, address, size, speed, buttons])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -194,7 +229,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         stack.setCustomSpacing(22, after: address)
         stack.edgeInsets = NSEdgeInsets(top: 24, left: 24, bottom: 24, right: 24)
         window.contentView = stack
-        window.setContentSize(NSSize(width: 400, height: 330))
+        window.setContentSize(NSSize(width: 400, height: 366))
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
@@ -257,6 +292,10 @@ final class Controller: NSObject, NSApplicationDelegate {
         problem = nil
         server.disconnect()         // the old code must stop working at once
         refresh()
+    }
+    @objc private func changeSize() {
+        store.set(Controller.widths[min(max(size.indexOfSelectedItem, 0), 3)], forKey: "points")
+        server.disconnect()         // the laptop reconnects by itself with the new size
     }
     @objc private func changeSpeed() {
         store.set(speed.indexOfSelectedItem == 1 ? 120 : 60, forKey: "fps")
