@@ -34,15 +34,14 @@ Move the mouse on the laptop to see the delay, or to exit.
 
 Press **S** on the laptop, or **Swap direction** in SideGlass on the Mac (Command-S). Do the same to swap back.
 
-Windows can only extend onto a screen it knows about, so this needs a virtual screen driver, installed once.
-SideGlass does not install it for you. It is a separate free project: https://github.com/VirtualDrivers/Virtual-Display-Driver
+Nothing extra needs installing. What you can do depends on whether Windows has a second screen connected:
 
-1. Right-click Start, choose Terminal (Admin) and run `winget install --id=VirtualDrivers.Virtual-Display-Driver -e`.
-2. Press Windows+P and choose Extend.
-3. Swap direction. If asked what to share, choose the extra screen (usually Screen 2).
+- **No second screen:** send one window to the Mac and keep working in others on the laptop, or copy the whole screen.
+- **Any second screen connected**, even an HDMI dummy plug (a small plug that makes Windows think a monitor is there):
+  press Windows+P, choose Extend, and the Mac becomes a true second screen. If asked what to share, choose the extra
+  screen (usually Screen 2).
 
-Set its size in Windows under Settings > System > Display. 16:10 sizes such as 1920 x 1200 suit a MacBook best.
-Without the driver, SideGlass can still mirror the laptop's own screen.
+Windows does not let a program add a monitor without installing a driver, so SideGlass can't extend by itself.
 
 ## Getting the lowest delay
 

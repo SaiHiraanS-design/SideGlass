@@ -14,9 +14,6 @@
   #sender > div { width:min(560px,100%); }
   #sender h2 { font-size:28px; font-weight:600; margin:0 0 8px; }
   #sender p { color:var(--dim); margin:0 0 20px; }
-  #driver { display:none; }
-  #driver code { display:block; padding:12px 14px; margin:0 0 20px; background:var(--panel); border:1px solid var(--line); border-radius:8px; color:var(--ink); user-select:all; font-size:14px; }
-  #driver ol { color:var(--dim); padding-left:20px; margin:0 0 12px; }
   fieldset { border:0; padding:0; margin:0 0 20px; }
   legend { color:var(--dim); font-size:14px; padding:0; margin:0 0 6px; }
   fieldset label { display:flex; gap:10px; align-items:center; color:var(--ink); font-size:16px; padding:6px 0; margin:0; cursor:pointer; }
@@ -66,12 +63,7 @@
 </main>
 <section id="sender"><div>
   <h2 id="sendTitle"></h2><p id="sendMsg"></p>
-  <div id="driver">
-    <ol><li>Right-click Start, choose Terminal (Admin), paste this and press Enter:</li></ol>
-    <code>winget install --id=VirtualDrivers.Virtual-Display-Driver -e</code>
-    <ol start="2"><li>Press Windows+P and choose Extend.</li><li>Come back here and choose Check again.</li></ol>
-  </div>
-  <div class="row"><button class="main" id="sendGo"></button><button id="mirror">Mirror this screen instead</button><button id="sendSwap">Swap direction</button><button id="sendStop">Stop</button></div>
+  <div class="row"><button class="main" id="sendGo"></button><button id="mirror">Copy the whole screen</button><button id="sendSwap">Swap direction</button><button id="sendStop">Stop</button></div>
 </div></section>
 <script>
 const $ = id => document.getElementById(id);
@@ -159,7 +151,7 @@ function open() {
     if (m.t === 'config') { codec = m.codec; setUp(); }
     else if (m.t === 'shown') wasShown(m.n);
     else if (m.t === 'wantkey') { out.wantKey = true; out.fresh = !!out.last; pump(); }
-    else if (m.t === 'screens') { if (m.n > 1) capture(); else needDriver(); }
+    else if (m.t === 'screens') { if (m.n > 1) capture('extend'); else choose(); }
     else if (m.t === 'at') { ptr = m; drawPointer(); }
     else if (m.t === 'cursor') setShape(m);
     else if (m.t === 'stats') last = m;
@@ -224,9 +216,9 @@ $('exit').onclick = $('exit2').onclick = () => { send({ t: 'quit' }); setTimeout
 // Same rule as on the Mac: only 3 frames may be on the way, and only the newest one waits.
 const out = { track: null, enc: null, last: null, fresh: false, wantKey: true, waiting: new Map(), n: 0, rate: 12e6, best: 0, sum: 0, count: 0, sent: 0, skipped: 0, calm: 0, polish: 0, at: 0, hidden: false, fps: 0, delay: 0, starting: false };
 const MIN = 3e6, MAX = 40e6;
-function panel(title, text, button, driver) {
+function panel(title, text, button, choice) {
   $('sendTitle').textContent = title; $('sendMsg').textContent = text; $('sendGo').textContent = button;
-  $('sendGo').hidden = !button; $('driver').style.display = driver ? 'block' : 'none'; $('mirror').hidden = !driver;
+  $('sendGo').hidden = !button; $('mirror').hidden = !choice;
 }
 function hide(on) { if (out.hidden !== on) { out.hidden = on; send({ t: 'hide', on }); } }
 function startSending(m) {
@@ -236,31 +228,38 @@ function startSending(m) {
   if (document.fullscreenElement) document.exitFullscreen();
   out.waiting.clear(); out.wantKey = true; out.fresh = !!out.last;
   if (out.track) return pump();        // only the connection was renewed
-  if (m.screens > 1) capture(); else needDriver();
+  if (m.screens > 1) capture('extend'); else choose();
 }
-function needDriver() {
-  panel('Windows needs a second screen first', 'Windows can only extend onto a screen it knows about. A free virtual screen driver adds one. You install it once.', 'Check again', true);
-  $('sendGo').onclick = () => send({ t: 'screens' });
+// What the Mac shows: 'extend' = a second screen Windows knows about, 'window' = one window, 'copy' = this screen.
+const doing = {
+  extend: 'Drag windows past the edge of this screen to move them to the Mac.',
+  window: 'That window stays live on the Mac even when others cover it here. Just don\'t minimize it.',
+  copy: 'The Mac shows a copy of this screen.'
+};
+function choose() {
+  panel('What should the Mac show?', 'Windows has no second screen connected, so it can\'t extend. You can send one window and keep working in others here, or copy the whole screen.', 'Choose a window', true);
+  $('sendGo').onclick = () => capture('window');
 }
-$('mirror').onclick = () => capture();
-async function capture() {
+$('mirror').onclick = () => capture('copy');
+async function capture(what) {
   if (out.track || out.starting) return;
-  out.starting = true;
-  panel('Starting', 'If a window asks what to share, choose the extra screen (usually Screen 2) and select Share.', '');
+  out.starting = true; out.what = what;
+  panel('Starting', what === 'window' ? 'Pick a window in the list, then select Share.' : what === 'copy' ? 'Pick the entire screen, then select Share.' : 'If a window asks what to share, choose the extra screen (usually Screen 2) and select Share.', '');
   let track;
   try {
     const s = await navigator.mediaDevices.getDisplayMedia({ audio: false, monitorTypeSurfaces: 'include',
-      video: { displaySurface: 'monitor', width: { ideal: 3840 }, height: { ideal: 2400 }, frameRate: { ideal: 60 }, cursor: 'always' } });
+      video: { displaySurface: what === 'window' ? 'window' : 'monitor', width: { ideal: 3840 }, height: { ideal: 2400 }, frameRate: { ideal: 60 }, cursor: 'always' } });
     track = s.getVideoTracks()[0];
   } catch {
+    if (what !== 'extend') return choose();
     panel('Choose a screen to show', 'The Mac is ready. Choose which of this laptop\'s screens to show on it.', 'Choose screen');
-    $('sendGo').onclick = capture;
+    $('sendGo').onclick = () => capture('extend');
     return;
   } finally { out.starting = false; }
   if (!document.body.classList.contains('sending')) return track.stop();
   out.track = track; track.contentHint = 'detail';
   track.onended = () => { if (out.track === track) send({ t: 'leave' }); };
-  panel('Your Mac is showing this laptop\'s screen', 'Drag windows past the edge of this screen to move them to the Mac.', 'Hide this window');
+  panel('Your Mac is the second screen', doing[what], 'Hide this window');
   $('sendGo').onclick = () => { out.hidden = false; hide(true); };
   const frames = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable.getReader();
   for (;;) {
@@ -341,7 +340,7 @@ setInterval(() => {
     else out.rate = Math.min(MAX, out.rate * 1.15);
     if (out.rate !== old && out.enc?.state === 'configured') { config.bitrate = Math.round(out.rate); out.enc.configure(config); }
   }
-  if (out.hidden) $('sendMsg').textContent = `${Math.round(out.delay)} ms delay, ${out.fps} fps. Drag windows past the edge of this screen to move them to the Mac.`;
+  if (out.hidden) $('sendMsg').textContent = `${Math.round(out.delay)} ms delay, ${out.fps} fps. ${doing[out.what]}`;
   out.sum = out.count = out.sent = out.skipped = out.fps = 0;
 }, 1000);
 
