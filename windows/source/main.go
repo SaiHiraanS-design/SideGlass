@@ -50,6 +50,9 @@ type program struct {
 	goal   *target
 	paused bool // the person pressed "Switch Mac": don't reconnect by ourselves
 	w, h   int
+	// reverse: the Mac is this laptop's second screen, instead of the other way round.
+	reverse bool
+	browser int // the window's process, for locking and hiding it
 }
 
 func (p *program) file() string { return filepath.Join(p.dir, "codes.json") }
@@ -89,12 +92,18 @@ func (p *program) servePage(conn *wsConn) {
 				p.link.c.Close()
 			}
 		}
+		pid := p.browser
 		p.mu.Unlock()
+		lockWindow(pid, false) // never leave the keyboard locked behind a closed window
 	}()
 	for {
-		b, err := conn.read()
+		b, video, err := conn.read()
 		if err != nil {
 			return
+		}
+		if video {
+			p.sendVideo(b)
+			continue
 		}
 		var c command
 		if json.Unmarshal(b, &c) != nil {
@@ -124,16 +133,49 @@ func (p *program) servePage(conn *wsConn) {
 			}
 			p.goal, p.paused = t, false
 		case "leave":
-			p.goal, p.paused = nil, true
+			p.goal, p.paused, p.reverse = nil, true, false
 			if l != nil {
 				l.c.Close()
 			}
 		case "lock":
-			go keepOnTop(c.On)
+			go lockWindow(p.browser, c.On)
+		case "hide":
+			go hideWindow(p.browser, c.On)
+		case "swap":
+			p.flip()
+		case "mode":
+			p.reverse = c.On
+		case "screens":
+			go p.tell(map[string]any{"t": "screens", "n": screens()})
 		case "quit":
 			go p.stop()
 		}
 		p.mu.Unlock()
+	}
+}
+
+// flip changes direction. The connection is remade at once, now the other way round.
+func (p *program) flip() {
+	p.reverse = !p.reverse
+	if p.link != nil {
+		p.link.c.Close()
+	}
+}
+
+// sendVideo passes one frame of this laptop's screen to the Mac: [full picture?][number][H.264].
+func (p *program) sendVideo(b []byte) {
+	p.mu.Lock()
+	l, reverse := p.link, p.reverse
+	p.mu.Unlock()
+	if l == nil || !reverse || len(b) < 7 {
+		return
+	}
+	if b[0] == 1 {
+		video, _ := patchVideo(b[5:])
+		b = append(append([]byte{}, b[:5]...), video...)
+	}
+	if l.send(pcVideo, b) != nil {
+		l.c.Close()
 	}
 }
 
@@ -182,8 +224,12 @@ func (p *program) run() {
 			continue
 		}
 		p.state("connecting", "")
+		p.mu.Lock()
+		reverse := p.reverse
+		p.mu.Unlock()
 		began, err := p.watch(t)
 		p.mu.Lock()
+		swapped := p.goal != nil && p.reverse != reverse
 		still := p.goal != nil && p.goal.id == t.id && p.goal.code == t.code
 		if errors.Is(err, errWrongCode) && still {
 			p.goal, p.paused = nil, true
@@ -192,6 +238,8 @@ func (p *program) run() {
 		}
 		p.mu.Unlock()
 		switch {
+		case swapped:
+			p.state("connecting", "Swapping…")
 		case !still:
 			p.state("idle", "")
 		case errors.Is(err, errWrongCode):
@@ -209,7 +257,11 @@ func (p *program) run() {
 func (p *program) watch(t *target) (began bool, err error) {
 	name, _ := os.Hostname()
 	p.mu.Lock()
+	reverse := p.reverse
 	h := hello{Name: name, Width: p.w, Height: p.h, DrawsCursor: true}
+	if reverse {
+		h.Mode = "reverse"
+	}
 	p.mu.Unlock()
 	l, err := dial(net.JoinHostPort(t.addr, fmt.Sprint(port)), t.code, h)
 	if err != nil {
@@ -263,6 +315,9 @@ func (p *program) watch(t *target) (began bool, err error) {
 			var w map[string]any
 			if json.Unmarshal(m[1:], &w) == nil {
 				w["t"], w["s"] = "state", "live"
+				if reverse {
+					w["s"], w["screens"] = "send", screens()
+				}
 				p.tell(w)
 			}
 		case macCursor:
@@ -275,6 +330,21 @@ func (p *program) watch(t *target) (began bool, err error) {
 				c["t"] = "cursor"
 				p.tell(c)
 			}
+		case macSwap:
+			p.mu.Lock()
+			p.flip()
+			p.mu.Unlock()
+		case macLeave:
+			p.mu.Lock()
+			p.goal, p.paused, p.reverse = nil, true, false
+			p.mu.Unlock()
+			return began, nil
+		case macShown:
+			if len(m) == 5 {
+				p.tell(map[string]any{"t": "shown", "n": binary.BigEndian.Uint32(m[1:])})
+			}
+		case macNeedKey:
+			p.tell(map[string]any{"t": "wantkey"})
 		case macStats:
 			var s map[string]any
 			if json.Unmarshal(m[1:], &s) == nil {
@@ -405,11 +475,16 @@ func main() {
 	cmd := exec.Command(exe, "--app="+url, "--start-fullscreen",
 		"--user-data-dir="+filepath.Join(p.dir, "window"), "--no-first-run", "--no-default-browser-check",
 		"--disable-background-timer-throttling", "--disable-renderer-backgrounding",
-		"--disable-backgrounding-occluded-windows", "--disable-features=Translate,CalculateNativeWinOcclusion")
+		"--disable-backgrounding-occluded-windows", "--disable-features=Translate,CalculateNativeWinOcclusion,GetDisplayMediaRequiresUserActivation",
+		// Picks the extra screen without asking. If Windows names it differently, the browser asks instead.
+		"--auto-select-desktop-capture-source=Screen 2")
 	if err := cmd.Start(); err != nil {
 		alert("SideGlass could not open its window: " + err.Error())
 		return
 	}
+	p.mu.Lock()
+	p.browser = cmd.Process.Pid
+	p.mu.Unlock()
 	go p.exitWithWindow()
 	<-p.quit
 	time.Sleep(300 * time.Millisecond) // the page closes itself; this is for when it can't

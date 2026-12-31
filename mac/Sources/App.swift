@@ -22,10 +22,14 @@ final class Controller: NSObject, NSApplicationDelegate {
     private let speed = NSPopUpButton()
     private let size = NSPopUpButton()
     private let action = NSButton()
+    private let swap = NSButton()
 
     private var server: Server!
     private var pipeline: Pipeline?
     private var shape: CursorShape?
+    private var viewer: SGViewer?           // the laptop's screen, when the Mac is the second screen
+    private var viewed: Session?
+    private var closeViewer: Timer?
     private var display: SGDisplay?
     private var displayKey = ""
     private var sizes: [(width: Int, height: Int)] = []
@@ -68,6 +72,12 @@ final class Controller: NSObject, NSApplicationDelegate {
         let live = self.live
         server.onAck = { s, id in if let p = live.value, p.session === s { p.acknowledged(id) } }
         server.onNeedKeyframe = { s in if let p = live.value, p.session === s { p.restartPicture() } }
+        let watching = self.watching
+        server.onVideo = { s, key, id, data in
+            guard let w = watching.value, w.session === s else { return }
+            if !w.viewer.show(data, key: key) { s.send(.needKeyframe) }
+            s.send(.shown, be32(id))
+        }
         do { try server.start() } catch { problem = error.localizedDescription }
         if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
         refresh()
@@ -86,6 +96,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     // Acks arrive on a network thread, so that thread finds the active pipeline in a locked box.
     private let live = Locked<Pipeline?>(nil)
+    private let watching = Locked<(session: Session, viewer: SGViewer)?>(nil)
     private func setPipeline(_ p: Pipeline?) {
         pipeline = p
         shape?.stop()
@@ -95,6 +106,8 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     private func connected(_ s: Session) {
         guard !s.isClosed else { return }
+        if s.hello.isReverse { return startViewing(s) }
+        stopViewing()
         guard CGPreflightScreenCaptureAccess() else {
             _ = CGRequestScreenCaptureAccess()
             s.hangUp()
@@ -143,11 +156,58 @@ final class Controller: NSObject, NSApplicationDelegate {
         refresh()
     }
 
+    /// The other direction: the Mac becomes the laptop's second screen.
+    private func startViewing(_ s: Session) {
+        pipeline?.stop()
+        setPipeline(nil)
+        display = nil
+        problem = nil
+        closeViewer?.invalidate()
+        viewed = s
+        let v = viewer ?? SGViewer(title: s.hello.name) { [weak self] in self?.viewerClosed() }
+        viewer = v
+        watching.value = (s, v)
+        if activity == nil {
+            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleDisplaySleepDisabled], reason: "Showing the laptop's screen")
+        }
+        s.send(.welcome, json: Welcome(name: Host.current().localizedName ?? "Mac", width: s.hello.width, height: s.hello.height, fps: 60))
+        refresh()
+    }
+    private func viewerClosed() {
+        viewed?.send(.leave)
+        viewer = nil
+        watching.value = nil
+        refresh()
+    }
+    @objc private func stopViewing() {
+        closeViewer?.invalidate()
+        watching.value = nil
+        viewed = nil
+        viewer?.dismiss()
+        viewer = nil
+        if pipeline == nil { endActivity() }
+        refresh()
+    }
+    private func endActivity() {
+        if let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
+    }
+    @objc private func swapDirection() {
+        if let s = viewed ?? pipeline?.session { s.send(.swap) }
+    }
+
     private func disconnected(_ s: Session) {
+        if viewed === s {
+            viewed = nil
+            watching.value = nil
+            // Leave the window up for a moment in case this is only a Wi-Fi blip.
+            closeViewer?.invalidate()
+            closeViewer = Timer.scheduledTimer(timeInterval: 4, target: self, selector: #selector(stopViewing), userInfo: nil, repeats: false)
+            return refresh()
+        }
         guard let p = pipeline, p.session === s else { return }
         p.stop()
         setPipeline(nil)
-        if let a = activity { ProcessInfo.processInfo.endActivity(a); activity = nil }
+        endActivity()
         // Keep the screen for a few seconds so a Wi-Fi blip doesn't shuffle every window.
         retire?.invalidate()
         retire = Timer.scheduledTimer(timeInterval: 10, target: self, selector: #selector(removeScreen), userInfo: nil, repeats: false)
@@ -232,7 +292,12 @@ final class Controller: NSObject, NSApplicationDelegate {
         size.target = self
         size.action = #selector(changeSize)
 
-        let buttons = NSStackView(views: [renew, action])
+        swap.title = "Swap direction"
+        swap.bezelStyle = .rounded
+        swap.target = self
+        swap.action = #selector(swapDirection)
+
+        let buttons = NSStackView(views: [renew, swap, action])
         buttons.orientation = .horizontal
         let stack = NSStackView(views: [status, detail, caption, codeLabel, address, size, speed, buttons])
         stack.orientation = .vertical
@@ -250,6 +315,7 @@ final class Controller: NSObject, NSApplicationDelegate {
 
     private func buildMenu() {
         let bar = NSMenu(), item = NSMenuItem(), menu = NSMenu()
+        menu.addItem(withTitle: "Swap Direction", action: #selector(swapDirection), keyEquivalent: "s").target = self
         menu.addItem(withTitle: "Hide SideGlass", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         menu.addItem(withTitle: "Quit SideGlass", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.submenu = menu
@@ -264,7 +330,13 @@ final class Controller: NSObject, NSApplicationDelegate {
         codeLabel.stringValue = Wire.pretty(code)
         let ips = localAddresses()
         address.stringValue = ips.isEmpty ? "Not on a network" : "This Mac's address: " + ips.joined(separator: " or ")
-        if !CGPreflightScreenCaptureAccess() {
+        swap.isHidden = viewed == nil && pipeline == nil
+        if let s = viewed {
+            mode = .disconnect
+            status.stringValue = "Showing \(s.hello.name)"
+            detail.stringValue = "This Mac is the laptop's second screen. Press Command-S in SideGlass to swap."
+            action.title = "Disconnect"
+        } else if !CGPreflightScreenCaptureAccess() {
             mode = .permission
             status.stringValue = "Needs permission"
             detail.stringValue = "Turn on SideGlass under Screen & System Audio Recording, then quit and open it again."

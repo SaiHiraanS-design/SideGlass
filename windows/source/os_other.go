@@ -9,7 +9,11 @@ import (
 	"os/exec"
 )
 
-func keepOnTop(bool) {}
+func lockWindow(int, bool) {}
+
+func hideWindow(int, bool) {}
+
+func screens() int { return 2 }
 
 func steadyWiFi() func() { return func() {} }
 

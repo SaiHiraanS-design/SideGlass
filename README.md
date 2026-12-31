@@ -1,6 +1,6 @@
 # SideGlass
 
-Uses a Windows laptop as a second screen for a Mac, over Wi-Fi.
+Uses a Windows laptop as a second screen for a Mac, over Wi-Fi. It also works the other way round.
 
 **Status:** early version, not yet tried on many Macs or laptops.
 
@@ -28,7 +28,21 @@ Drag Mac windows onto the laptop. Set which side it sits on in System Settings >
 Move the mouse on the laptop to see the delay, or to exit.
 
 - **Everything too small or too big?** Change Text size in the SideGlass window on the Mac. Large is the sharpest on a 2560-pixel-wide or bigger laptop screen.
-- **Lock the laptop:** press **L** on its keyboard. Alt+Tab, the Windows key and the mouse then can't switch away from the Mac's screen. Hold **L** for a second to unlock. Holding Esc also unlocks.
+- **Lock the laptop:** press **L** on its keyboard. The Windows key, Alt+Tab, Alt+F4 and touchpad swipes then can't take you away from the Mac's screen. Hold **L** for a second to unlock. Holding Esc also unlocks.
+
+## The other direction: the Mac as the laptop's second screen
+
+Press **S** on the laptop, or **Swap direction** in SideGlass on the Mac (Command-S). Do the same to swap back.
+
+Windows can only extend onto a screen it knows about, so this needs a virtual screen driver, installed once.
+SideGlass does not install it for you. It is a separate free project: https://github.com/VirtualDrivers/Virtual-Display-Driver
+
+1. Right-click Start, choose Terminal (Admin) and run `winget install --id=VirtualDrivers.Virtual-Display-Driver -e`.
+2. Press Windows+P and choose Extend.
+3. Swap direction. If asked what to share, choose the extra screen (usually Screen 2).
+
+Set its size in Windows under Settings > System > Display. 16:10 sizes such as 1920 x 1200 suit a MacBook best.
+Without the driver, SideGlass can still mirror the laptop's own screen.
 
 ## Getting the lowest delay
 
@@ -52,6 +66,10 @@ The cursor does not travel in the video. The Mac sends its position 120 times a 
 
 The laptop confirms every frame it shows. The Mac allows only 3 unconfirmed frames (5 at 120 fps) and skips
 the rest, so delay cannot pile up. It also lowers quality when Wi-Fi slows, and sharpens the picture when the screen is still.
+
+In the other direction the laptop captures and encodes its screen and the Mac shows it, with the same limits.
+
+While locked, SideGlass looks at key presses on the laptop only to block the shortcuts above. It doesn't store or send them.
 
 The connection uses X25519 keys combined with your code, and AES-256-GCM. Nothing goes through the internet.
 macOS has no public way to add a screen, so SideGlass uses the private `CGVirtualDisplay` classes; a macOS update could break that.

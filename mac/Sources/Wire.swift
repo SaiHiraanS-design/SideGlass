@@ -11,8 +11,9 @@ enum Wire {
     static let magic = Data("SGL1".utf8)
     static let maxRecord = 16 << 20
 
-    enum FromMac: UInt8 { case welcome = 1, video = 2, ping = 3, stats = 4, cursor = 5, cursorImage = 6 }
-    enum FromLaptop: UInt8 { case hello = 10, ack = 11, needKeyframe = 12, ping = 13 }
+    /// swap to leave are only for showing the laptop's screen on the Mac.
+    enum FromMac: UInt8 { case welcome = 1, video = 2, ping = 3, stats = 4, cursor = 5, cursorImage = 6, swap = 7, shown = 8, needKeyframe = 9, leave = 10 }
+    enum FromLaptop: UInt8 { case hello = 10, ack = 11, needKeyframe = 12, ping = 13, video = 14 }
 
     static let alphabet = Array("ABCDEFGHJKMNPQRSTUVWXYZ23456789")
 
@@ -32,7 +33,10 @@ struct Hello: Codable {
     var name: String
     var width: Int
     var height: Int
+    var mode: String?           // "reverse" = the laptop sends its own screen to the Mac
     var drawsCursor: Bool?      // missing from the first version, which expects the cursor in the video
+
+    var isReverse: Bool { mode == "reverse" }
 
     /// Video encoders need even sizes, and a broken value must not reach the display system.
     var isSane: Bool {

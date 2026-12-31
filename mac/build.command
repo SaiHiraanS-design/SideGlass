@@ -15,9 +15,11 @@ A="$W/SideGlass.app"; T="$(uname -m)-apple-macos13.0"
 mkdir -p "$A/Contents/MacOS" "$A/Contents/Resources"
 
 echo "Compiling (about a minute)…"
-clang -fobjc-arc -O2 -target "$T" -c VirtualDisplay.m -o "$W/display.o" || { echo "BUILD FAILED"; exit 1; }
-swiftc -O -swift-version 5 -suppress-warnings -parse-as-library -target "$T" -import-objc-header VirtualDisplay.h \
-  Sources/*.swift "$W/display.o" -o "$A/Contents/MacOS/SideGlass" || { echo "BUILD FAILED"; exit 1; }
+for f in VirtualDisplay Viewer; do
+  clang -fobjc-arc -O2 -target "$T" -c $f.m -o "$W/$f.o" || { echo "BUILD FAILED"; exit 1; }
+done
+swiftc -O -swift-version 5 -suppress-warnings -parse-as-library -target "$T" -import-objc-header Bridge.h \
+  Sources/*.swift "$W"/*.o -framework AppKit -framework AVFoundation -framework CoreMedia -o "$A/Contents/MacOS/SideGlass" || { echo "BUILD FAILED"; exit 1; }
 
 cat > "$A/Contents/Info.plist" <<'P'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -28,8 +30,8 @@ cat > "$A/Contents/Info.plist" <<'P'
 <key>CFBundleExecutable</key><string>SideGlass</string>
 <key>CFBundleIconFile</key><string>SideGlass</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.3</string>
-<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>1.4</string>
+<key>CFBundleVersion</key><string>5</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSLocalNetworkUsageDescription</key><string>SideGlass sends your second screen to your Windows laptop over your own network.</string>

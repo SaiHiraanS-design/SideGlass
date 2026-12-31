@@ -27,22 +27,6 @@ func browser() string {
 	return ""
 }
 
-// keepOnTop stops other windows from popping up over SideGlass while it is locked.
-func keepOnTop(on bool) {
-	user := syscall.NewLazyDLL("user32.dll")
-	title, _ := syscall.UTF16PtrFromString("SideGlass")
-	window, _, _ := user.NewProc("FindWindowW").Call(0, uintptr(unsafe.Pointer(title)))
-	if window == 0 {
-		return
-	}
-	place := ^uintptr(0) // -1: always on top
-	if !on {
-		place = ^uintptr(1) // -2: back to normal
-	}
-	const keepSize, keepPosition, noFocus = 0x1, 0x2, 0x10
-	user.NewProc("SetWindowPos").Call(window, place, 0, 0, 0, 0, keepSize|keepPosition|noFocus)
-}
-
 // steadyWiFi asks Windows to treat the Wi-Fi as streaming video: no background searches for other
 // networks, which would freeze the picture for a moment. It returns a function that undoes this.
 // Windows also undoes it by itself when the program ends. Failing is harmless.
