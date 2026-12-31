@@ -39,34 +39,44 @@ struct Gate {
 /// a full pipe is what causes lag, so a waiting line of frames is treated as "send less".
 struct BitratePilot {
     static let interval = 0.25          // seconds between calls to adjust
-    let floor: Int, ceiling: Int
+    let floor: Int, start: Int, ceiling: Int
     private(set) var current: Int
     private var best = 0.0              // the shortest delay seen lately = the delay of an empty pipe
+    private var strikes = 0             // busy checks in a row
     private var calm = 0                // checks to wait before trying a higher bitrate
     private var limit: Int              // the last bitrate that was too much
 
     init(width: Int, height: Int, fps: Int) {
-        let ideal = Double(width * height * fps) * (fps > 60 ? 0.16 : 0.22)
-        ceiling = min(Int(ideal), 60_000_000)
-        floor = min(3_000_000, ceiling)
-        current = min(15_000_000, ceiling)
+        let pixels = Double(width * height * fps) * (fps > 60 ? 0.7 : 1)
+        ceiling = min(Int(pixels * 0.25), 70_000_000)
+        start = min(Int(pixels * 0.12), ceiling)
+        floor = Int(pixels * 0.05)      // below this a big screen can't stay sharp, so frames are skipped instead
+        current = start
         limit = ceiling
     }
 
     /// `delay` is the average for the frames shown since the last call. Returns a bitrate only when it changes.
     mutating func adjust(delay: Double, sent: Int, skipped: Int) -> Int? {
-        guard sent >= 4, delay > 0 else { return nil }      // the screen is still, so there is nothing to learn
-        best = best == 0 ? delay : min(delay, best + 0.0005)
         let old = current
-        if skipped * 8 > sent || delay > best + 0.018 {
+        guard sent >= 4, delay > 0 else {
+            // The screen is nearly still, so there is nothing to learn. Forget old trouble bit by bit.
+            strikes = 0
+            if current < start { current = min(start, current * 21 / 20) }
+            return current == old ? nil : current
+        }
+        best = best == 0 ? delay : min(delay, best + 0.002)
+        // One slow moment is normal: big pictures take longer and Wi-Fi hiccups. Two in a row is a full pipe.
+        strikes = skipped * 5 > sent || delay > best + 0.025 ? strikes + 1 : 0
+        if strikes >= 2 {
+            strikes = 0
             limit = current
             current = max(floor, current * 3 / 4)
-            calm = 8
+            calm = 6
         } else if calm > 0 {
             calm -= 1
-        } else {
+        } else if strikes == 0 {
             // Climb quickly when far below the last trouble spot and gently near it.
-            current = min(ceiling, current + (current < limit * 8 / 10 ? current / 12 : current / 50))
+            current = min(ceiling, current + (current < limit * 8 / 10 ? current / 10 : current / 40))
         }
         return current == old ? nil : current
     }

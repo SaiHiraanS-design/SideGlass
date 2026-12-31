@@ -33,6 +33,9 @@ final class Encoder {
         set(kVTCompressionPropertyKey_ColorPrimaries, kCVImageBufferColorPrimaries_ITU_R_709_2)
         set(kVTCompressionPropertyKey_TransferFunction, kCVImageBufferTransferFunction_ITU_R_709_2)
         set(kVTCompressionPropertyKey_YCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_709_2)
+        // The worst quality ever allowed (1 = perfect, 51 = mush). Without this, a sudden change such as a new
+        // window is squeezed until text is unreadable. With it, the encoder skips a frame instead.
+        set(kVTCompressionPropertyKey_MaxAllowedFrameQP, 30 as CFNumber)
         setBitrate(bitrate)
         VTCompressionSessionPrepareToEncodeFrames(session)
     }

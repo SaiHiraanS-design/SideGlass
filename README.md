@@ -51,7 +51,7 @@ Move the mouse on the laptop to see the delay, or to exit.
 The cursor does not travel in the video. The Mac sends its position 120 times a second and the laptop draws it.
 
 The laptop confirms every frame it shows. The Mac allows only 3 unconfirmed frames (5 at 120 fps) and skips
-the rest, so delay cannot pile up. It also lowers quality when Wi-Fi slows, and sharpens the picture when the screen is still.
+the rest, so delay cannot pile up. When Wi-Fi slows it sends less, but never below a quality limit that keeps text readable: it skips frames instead. It also sharpens the picture when the screen is still.
 
 While locked, SideGlass looks at key presses on the laptop only to block the shortcuts above. It doesn't store or send them.
 

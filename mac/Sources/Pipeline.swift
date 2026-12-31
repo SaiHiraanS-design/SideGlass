@@ -33,7 +33,8 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
     private var swapping = false, swapAgain = false
     private var restarts = 0
 
-    private static let polishPasses = 8
+    private static let polishPasses = 12
+    private var boosted = false         // the bitrate is raised for a still picture
 
     init(session: Session, displayID: CGDirectDisplayID, fps: Int) {
         self.session = session
@@ -175,6 +176,7 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
         guard fresh, gate.hasRoom else { return }
         fresh = false
         sent += 1
+        if boosted { boosted = false; encoder?.setBitrate(pilot.current) }
         encodeLatest()
     }
 
@@ -191,7 +193,10 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
             } else {
                 self.q.async {
                     self.gate.dropped(id)
-                    if key { self.wantKey = true; self.fresh = self.latest != nil }
+                    if key { self.wantKey = true }
+                    // The encoder skipped it to protect quality. Try again a moment later with the newest picture.
+                    self.fresh = self.latest != nil
+                    self.q.asyncAfter(deadline: .now() + 1.0 / Double(self.fps)) { self.pump() }
                 }
             }
         }
@@ -204,11 +209,12 @@ final class Pipeline: NSObject, SCStreamOutput, SCStreamDelegate {
         // When the screen goes still, send the same picture a few more times so text becomes crisp.
         if !fresh, gate.waiting.isEmpty, polish < Pipeline.polishPasses, t - lastEncode > 0.045 {
             polish += 1
+            if !boosted { boosted = true; encoder?.setBitrate(pilot.ceiling) }     // nothing else needs the Wi-Fi now
             encodeLatest()
         }
         if t - lastAdjust >= BitratePilot.interval {
             lastAdjust = t
-            if let b = pilot.adjust(delay: gate.takeRecent(), sent: sent, skipped: skipped) { encoder?.setBitrate(b) }
+            if let b = pilot.adjust(delay: gate.takeRecent(), sent: sent, skipped: skipped), !boosted { encoder?.setBitrate(b) }
             sent = 0
             skipped = 0
         }
