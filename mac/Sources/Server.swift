@@ -118,9 +118,9 @@ private func readExactly(_ fd: Int32, _ count: Int) throws -> Data {
     }
     return d
 }
-private func readRecord(_ fd: Int32, _ seal: inout Seal, limit: Int = 65536) throws -> Data {
+private func readRecord(_ fd: Int32, _ seal: inout Seal) throws -> Data {
     let n = Int(readBE32(try readExactly(fd, 4)))
-    guard n >= 17, n <= limit else { throw WireError.bad }
+    guard n >= 17, n <= 65536 else { throw WireError.bad }     // the laptop only sends small messages
     return try seal.unlock(try readExactly(fd, n))
 }
 
@@ -130,7 +130,6 @@ final class Server {
     var onConnect: (Session) -> Void = { _ in }
     var onAck: (Session, UInt32) -> Void = { _, _ in }
     var onNeedKeyframe: (Session) -> Void = { _ in }
-    var onVideo: (Session, _ key: Bool, _ id: UInt32, Data) -> Void = { _, _, _, _ in }
     var onDisconnect: (Session) -> Void = { _ in }
     var onWrongCode: () -> Void = {}
 
@@ -235,14 +234,11 @@ final class Server {
         session.send(.ping)                    // proves to the laptop that its code was right
         onConnect(session)
 
-        let limit = session.hello.isReverse ? Wire.maxRecord : 65536     // otherwise the laptop only sends small messages
-        while !session.isClosed, let m = try? readRecord(fd, &incoming, limit: limit), let type = m.first.flatMap(Wire.FromLaptop.init) {
+        while !session.isClosed, let m = try? readRecord(fd, &incoming), let type = m.first.flatMap(Wire.FromLaptop.init) {
             switch type {
             case .ack where m.count >= 5: onAck(session, readBE32(Data(m.dropFirst())))
             case .needKeyframe: onNeedKeyframe(session)
             case .ping: session.send(.ping)
-            case .video where m.count > 6:
-                onVideo(session, m[m.startIndex + 1] == 1, readBE32(Data(m.dropFirst(2))), Data(m.dropFirst(6)))
             default: break
             }
         }

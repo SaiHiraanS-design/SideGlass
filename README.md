@@ -1,6 +1,6 @@
 # SideGlass
 
-Uses a Windows laptop as a second screen for a Mac, over Wi-Fi. It also works the other way round.
+Uses a Windows laptop as a second screen for a Mac, over Wi-Fi.
 
 **Status:** early version, not yet tried on many Macs or laptops.
 
@@ -30,19 +30,6 @@ Move the mouse on the laptop to see the delay, or to exit.
 - **Everything too small or too big?** Change Text size in the SideGlass window on the Mac. Large is the sharpest on a 2560-pixel-wide or bigger laptop screen.
 - **Lock the laptop:** press **L** on its keyboard. The Windows key, Alt+Tab, Alt+F4 and touchpad swipes then can't take you away from the Mac's screen. Hold **L** for a second to unlock. Holding Esc also unlocks.
 
-## The other direction: the Mac as the laptop's second screen
-
-Press **S** on the laptop, or **Swap direction** in SideGlass on the Mac (Command-S). Do the same to swap back.
-
-Nothing extra needs installing. What you can do depends on whether Windows has a second screen connected:
-
-- **No second screen:** send one window to the Mac and keep working in others on the laptop, or copy the whole screen.
-- **Any second screen connected**, even an HDMI dummy plug (a small plug that makes Windows think a monitor is there):
-  press Windows+P, choose Extend, and the Mac becomes a true second screen. If asked what to share, choose the extra
-  screen (usually Screen 2).
-
-Windows does not let a program add a monitor without installing a driver, so SideGlass can't extend by itself.
-
 ## Getting the lowest delay
 
 - Use 5 GHz or 6 GHz Wi-Fi, with both computers near the router. 2.4 GHz will stutter.
@@ -65,8 +52,6 @@ The cursor does not travel in the video. The Mac sends its position 120 times a 
 
 The laptop confirms every frame it shows. The Mac allows only 3 unconfirmed frames (5 at 120 fps) and skips
 the rest, so delay cannot pile up. It also lowers quality when Wi-Fi slows, and sharpens the picture when the screen is still.
-
-In the other direction the laptop captures and encodes its screen and the Mac shows it, with the same limits.
 
 While locked, SideGlass looks at key presses on the laptop only to block the shortcuts above. It doesn't store or send them.
 

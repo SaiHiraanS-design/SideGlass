@@ -8,16 +8,7 @@
   html, body { margin:0; height:100%; overflow:hidden; background:#0e1114; color:var(--ink); font:16px/1.5 "Segoe UI", system-ui, sans-serif; }
   canvas { position:fixed; inset:0; width:100vw; height:100vh; object-fit:contain; background:#000; display:none; }
   body.live canvas { display:block; }
-  body.live #setup, body.sending #setup { display:none; }
-  #sender { height:100%; display:none; place-items:center; padding:24px; }
-  body.sending #sender { display:grid; }
-  #sender > div { width:min(560px,100%); }
-  #sender h2 { font-size:28px; font-weight:600; margin:0 0 8px; }
-  #sender p { color:var(--dim); margin:0 0 20px; }
-  fieldset { border:0; padding:0; margin:0 0 20px; }
-  legend { color:var(--dim); font-size:14px; padding:0; margin:0 0 6px; }
-  fieldset label { display:flex; gap:10px; align-items:center; color:var(--ink); font-size:16px; padding:6px 0; margin:0; cursor:pointer; }
-  fieldset input { width:auto; margin:0; accent-color:var(--go); }
+  body.live #setup { display:none; }
   #ptr { position:fixed; left:0; top:0; display:none; pointer-events:none; will-change:transform; }
   body.quiet { cursor:none; }
   #setup { height:100%; display:grid; place-items:center; padding:24px; }
@@ -30,8 +21,7 @@
   :focus-visible { outline:2px solid var(--go); outline-offset:2px; }
   button { font:inherit; padding:10px 18px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:inherit; cursor:pointer; }
   button.main { background:var(--go); border-color:var(--go); color:#0d1f1a; font-weight:600; }
-  .row { display:flex; flex-wrap:wrap; gap:10px; }
-  .row button { white-space:nowrap; }
+  .row { display:flex; gap:10px; }
   #bar { position:fixed; top:14px; left:50%; transform:translateX(-50%); display:none; align-items:center; gap:12px; padding:8px 8px 8px 18px; background:#171c21f2; border:1px solid var(--line); border-radius:12px; font-size:14px; white-space:nowrap; }
   #bar button { padding:6px 12px; }
   body.live:not(.quiet) #bar { display:flex; }
@@ -43,7 +33,7 @@
 </style>
 <canvas id="screen"></canvas>
 <img id="ptr" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 17 24'%3E%3Cpath d='M1 1v18l4.5-4.2 3 7 3-1.3-3-6.8H15z' fill='%23000' stroke='%23fff' stroke-width='1.5'/%3E%3C/svg%3E">
-<div id="bar"><span id="stats"></span><button id="lock">Lock (L)</button><button id="full">Full screen</button><button id="swap">Swap (S)</button><button id="leave">Switch Mac</button><button id="exit">Exit</button></div>
+<div id="bar"><span id="stats"></span><button id="lock">Lock (L)</button><button id="full">Full screen</button><button id="leave">Switch Mac</button><button id="exit">Exit</button></div>
 <div id="note" role="status"></div>
 <main id="setup">
   <form id="form">
@@ -54,17 +44,9 @@
     <div id="manual"><label for="addr">Address shown on the Mac</label><input id="addr" placeholder="192.168.1.20" autocomplete="off" spellcheck="false"></div>
     <label for="code">Code shown on the Mac</label>
     <input id="code" placeholder="ABCD-EFGH-JKLM" maxlength="20" autocomplete="off" spellcheck="false">
-    <fieldset><legend>Second screen</legend>
-      <label><input type="radio" name="way" value="" checked>This laptop shows the Mac</label>
-      <label><input type="radio" name="way" value="1">The Mac shows this laptop</label>
-    </fieldset>
     <div class="row"><button class="main">Connect</button><button type="button" id="exit2">Exit</button></div>
   </form>
 </main>
-<section id="sender"><div>
-  <h2 id="sendTitle"></h2><p id="sendMsg"></p>
-  <div class="row"><button class="main" id="sendGo"></button><button id="mirror">Copy the whole screen</button><button id="sendSwap">Swap direction</button><button id="sendStop">Stop</button></div>
-</div></section>
 <script>
 const $ = id => document.getElementById(id);
 const canvas = $('screen');
@@ -149,9 +131,6 @@ function open() {
     if (typeof e.data !== 'string') return video(e.data);
     const m = JSON.parse(e.data);
     if (m.t === 'config') { codec = m.codec; setUp(); }
-    else if (m.t === 'shown') wasShown(m.n);
-    else if (m.t === 'wantkey') { out.wantKey = true; out.fresh = !!out.last; pump(); }
-    else if (m.t === 'screens') { if (m.n > 1) capture('extend'); else choose(); }
     else if (m.t === 'at') { ptr = m; drawPointer(); }
     else if (m.t === 'cursor') setShape(m);
     else if (m.t === 'stats') last = m;
@@ -161,8 +140,6 @@ function open() {
 }
 function state(m) {
   const live = m.s === 'live';
-  if (m.s === 'send') return startSending(m);
-  if (m.s !== 'connecting') stopSending();
   if (live) { codec = null; needKey = true; last = {}; wake(); }
   document.body.classList.toggle('live', live);
   if (!live) ptr.on = false;
@@ -204,145 +181,10 @@ $('form').onsubmit = e => {
   if (!(code === '' && o && o.dataset.saved) && code.replace(/[^A-Za-z0-9]/g, '').length !== 12) return void ($('msg').textContent = 'The code has 12 letters and numbers.');
   $('msg').textContent = '';
   full();
-  send({ t: 'mode', on: document.querySelector('[name=way]:checked').value === '1' });
   send({ t: 'connect', id, addr, code });
 };
-$('swap').onclick = $('sendSwap').onclick = () => send({ t: 'swap' });
-$('sendStop').onclick = () => send({ t: 'leave' });
 $('leave').onclick = () => send({ t: 'leave' });
 $('exit').onclick = $('exit2').onclick = () => { send({ t: 'quit' }); setTimeout(() => window.close(), 50); };
-
-// ---- the other direction: this laptop's extra screen, shown on the Mac ----
-// Same rule as on the Mac: only 3 frames may be on the way, and only the newest one waits.
-const out = { track: null, enc: null, last: null, fresh: false, wantKey: true, waiting: new Map(), n: 0, rate: 12e6, best: 0, sum: 0, count: 0, sent: 0, skipped: 0, calm: 0, polish: 0, at: 0, hidden: false, fps: 0, delay: 0, starting: false };
-const MIN = 3e6, MAX = 40e6;
-function panel(title, text, button, choice) {
-  $('sendTitle').textContent = title; $('sendMsg').textContent = text; $('sendGo').textContent = button;
-  $('sendGo').hidden = !button; $('mirror').hidden = !choice;
-}
-function hide(on) { if (out.hidden !== on) { out.hidden = on; send({ t: 'hide', on }); } }
-function startSending(m) {
-  unlock();
-  document.body.classList.remove('live', 'quiet');
-  document.body.classList.add('sending');
-  if (document.fullscreenElement) document.exitFullscreen();
-  out.waiting.clear(); out.wantKey = true; out.fresh = !!out.last;
-  if (out.track) return pump();        // only the connection was renewed
-  if (m.screens > 1) capture('extend'); else choose();
-}
-// What the Mac shows: 'extend' = a second screen Windows knows about, 'window' = one window, 'copy' = this screen.
-const doing = {
-  extend: 'Drag windows past the edge of this screen to move them to the Mac.',
-  window: 'That window stays live on the Mac even when others cover it here. Just don\'t minimize it.',
-  copy: 'The Mac shows a copy of this screen.'
-};
-function choose() {
-  panel('What should the Mac show?', 'Windows has no second screen connected, so it can\'t extend. You can send one window and keep working in others here, or copy the whole screen.', 'Choose a window', true);
-  $('sendGo').onclick = () => capture('window');
-}
-$('mirror').onclick = () => capture('copy');
-async function capture(what) {
-  if (out.track || out.starting) return;
-  out.starting = true; out.what = what;
-  panel('Starting', what === 'window' ? 'Pick a window in the list, then select Share.' : what === 'copy' ? 'Pick the entire screen, then select Share.' : 'If a window asks what to share, choose the extra screen (usually Screen 2) and select Share.', '');
-  let track;
-  try {
-    const s = await navigator.mediaDevices.getDisplayMedia({ audio: false, monitorTypeSurfaces: 'include',
-      video: { displaySurface: what === 'window' ? 'window' : 'monitor', width: { ideal: 3840 }, height: { ideal: 2400 }, frameRate: { ideal: 60 }, cursor: 'always' } });
-    track = s.getVideoTracks()[0];
-  } catch {
-    if (what !== 'extend') return choose();
-    panel('Choose a screen to show', 'The Mac is ready. Choose which of this laptop\'s screens to show on it.', 'Choose screen');
-    $('sendGo').onclick = () => capture('extend');
-    return;
-  } finally { out.starting = false; }
-  if (!document.body.classList.contains('sending')) return track.stop();
-  out.track = track; track.contentHint = 'detail';
-  track.onended = () => { if (out.track === track) send({ t: 'leave' }); };
-  panel('Your Mac is the second screen', doing[what], 'Hide this window');
-  $('sendGo').onclick = () => { out.hidden = false; hide(true); };
-  const frames = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable.getReader();
-  for (;;) {
-    const { value: f, done } = await frames.read();
-    if (done || out.track !== track) { f?.close(); break; }
-    if (out.fresh) out.skipped++;
-    out.last?.close();
-    out.last = f; out.fresh = true; out.polish = 0;
-    pump();
-  }
-}
-function stopSending() {
-  document.body.classList.remove('sending');
-  hide(false);
-  const t = out.track; out.track = null; t?.stop();
-  if (out.enc && out.enc.state !== 'closed') out.enc.close();
-  out.enc = null; out.last?.close(); out.last = null; out.fresh = false; out.waiting.clear();
-}
-let config;
-function encoder(f) {
-  const width = f.displayWidth & ~1, height = f.displayHeight & ~1;
-  if (out.enc && out.enc.state === 'configured' && config.width === width && config.height === height) return out.enc;
-  if (out.enc && out.enc.state !== 'closed') out.enc.close();
-  config = { codec: 'avc1.640033', width, height, framerate: 60, bitrate: Math.round(out.rate), latencyMode: 'realtime', avc: { format: 'annexb' }, hardwareAcceleration: out.soft ? 'prefer-software' : 'no-preference' };
-  const mine = out.enc = new VideoEncoder({
-    output(c) {
-      if (out.enc !== mine) return;
-      const b = new Uint8Array(5 + c.byteLength), n = Math.round(c.timestamp / 1000);
-      b[0] = c.type === 'key' ? 1 : 0;
-      new DataView(b.buffer).setUint32(1, n);
-      c.copyTo(b.subarray(5));
-      if (ws && ws.readyState === 1) ws.send(b);
-      if (!out.hidden && out.n > 30) hide(true);      // it works, so get out of the way
-    },
-    error() { if (out.enc === mine) { out.soft = !out.soft; out.enc = null; out.waiting.clear(); out.wantKey = true; out.fresh = !!out.last; } }
-  });
-  mine.configure(config);
-  out.wantKey = true;
-  return mine;
-}
-function pump() {
-  if (!out.fresh || !out.last || out.waiting.size >= 3 || !document.body.classList.contains('sending')) return;
-  out.fresh = false; out.sent++;
-  encodeLast();
-}
-function encodeLast() {
-  const n = ++out.n, f = new VideoFrame(out.last, { timestamp: n * 1000 });
-  const e = encoder(f), keyFrame = out.wantKey;
-  out.wantKey = false; out.at = performance.now();
-  out.waiting.set(n, out.at);
-  e.encode(f, { keyFrame });
-  f.close();
-}
-function wasShown(n) {
-  const t = out.waiting.get(n);
-  if (t === undefined) return;
-  // Frames are shown in order, so anything older was dropped by the encoder.
-  for (const k of out.waiting.keys()) if (k <= n) out.waiting.delete(k);
-  out.sum += performance.now() - t; out.count++; out.fps++;
-  pump();
-}
-setInterval(() => {
-  if (!out.track) return;
-  const now = performance.now();
-  for (const t of out.waiting.values()) if (now - t > 1500) { out.waiting.clear(); out.wantKey = true; out.fresh = !!out.last; break; }
-  pump();
-  // A still screen gets a few extra passes, so text becomes crisp.
-  if (!out.fresh && out.last && !out.waiting.size && out.polish < 8 && now - out.at > 45) { out.polish++; encodeLast(); }
-}, 50);
-setInterval(() => {
-  if (!out.track) return;
-  if (out.count) out.delay = out.sum / out.count;
-  if (out.sent >= 8 && out.count) {        // same idea as BitratePilot on the Mac
-    const old = out.rate;
-    out.best = out.best ? Math.min(out.delay, out.best + 1) : out.delay;
-    if (out.skipped * 8 > out.sent || out.delay > out.best + 18) { out.rate = Math.max(MIN, out.rate * 0.7); out.calm = 4; }
-    else if (out.calm) out.calm--;
-    else out.rate = Math.min(MAX, out.rate * 1.15);
-    if (out.rate !== old && out.enc?.state === 'configured') { config.bitrate = Math.round(out.rate); out.enc.configure(config); }
-  }
-  if (out.hidden) $('sendMsg').textContent = `${Math.round(out.delay)} ms delay, ${out.fps} fps. ${doing[out.what]}`;
-  out.sum = out.count = out.sent = out.skipped = out.fps = 0;
-}, 1000);
 
 // ---- lock: Windows shortcuts stop working, so nothing can switch away by accident ----
 const live = () => document.body.classList.contains('live');
@@ -373,7 +215,6 @@ addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) un
 addEventListener('keydown', e => {
   if (!live()) return;
   if (locked) e.preventDefault();
-  if (!locked && e.code === 'KeyS' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) return send({ t: 'swap' });
   if (e.code !== 'KeyL' || e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
   if (!locked) lock(); else holding = setTimeout(unlock, 1000);
 });
@@ -390,8 +231,8 @@ addEventListener('resize', fullButton); fullButton();
 let awake;
 async function wake() { try { awake = await navigator.wakeLock.request('screen'); } catch {} }
 document.addEventListener('visibilitychange', () => { if (!document.hidden && document.body.classList.contains('live')) wake(); });
-let quietSoon;
-function stir() { if (locked) return; document.body.classList.remove('quiet'); clearTimeout(quietSoon); quietSoon = setTimeout(() => document.body.classList.contains('live') && document.body.classList.add('quiet'), 2000); }
+let hide;
+function stir() { if (locked) return; document.body.classList.remove('quiet'); clearTimeout(hide); hide = setTimeout(() => document.body.classList.contains('live') && document.body.classList.add('quiet'), 2000); }
 addEventListener('mousemove', stir); addEventListener('keydown', stir);
 setInterval(() => {
   fps = shown; shown = 0;

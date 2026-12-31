@@ -25,9 +25,7 @@ const (
 
 	macWelcome, macVideo, macPing, macStats = 1, 2, 3, 4
 	macCursor, macCursorImage               = 5, 6
-	macSwap, macShown, macNeedKey, macLeave = 7, 8, 9, 10
 	pcHello, pcAck, pcNeedKey, pcPing       = 10, 11, 12, 13
-	pcVideo                                 = 14
 )
 
 var errWrongCode = errors.New("wrong code")
@@ -63,8 +61,6 @@ type hello struct {
 	Name   string `json:"name"`
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
-	// "reverse" means this laptop sends its own screen to the Mac.
-	Mode string `json:"mode,omitempty"`
 	// The Mac then sends the cursor separately, which is much quicker than inside the video.
 	DrawsCursor bool `json:"drawsCursor"`
 }

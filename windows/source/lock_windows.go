@@ -1,6 +1,6 @@
 package main
 
-// Finding, hiding and locking the SideGlass window.
+// Finding and locking the SideGlass window.
 
 import (
 	"runtime"
@@ -16,12 +16,6 @@ var (
 	foreground   = user32.NewProc("GetForegroundWindow")
 	threadOf     = user32.NewProc("GetWindowThreadProcessId")
 )
-
-func screens() int {
-	const count = 80 // SM_CMONITORS
-	n, _, _ := user32.NewProc("GetSystemMetrics").Call(count)
-	return int(n)
-}
 
 func ownerOf(window uintptr) int {
 	var pid uint32
@@ -57,23 +51,6 @@ func windowOf(pid int) uintptr {
 	search.pid, search.found = pid, 0
 	user32.NewProc("EnumWindows").Call(checkWindow, 0)
 	return search.found
-}
-
-// hideWindow minimizes the window while the Mac shows this laptop's screen, and brings it back after.
-func hideWindow(pid int, hide bool) {
-	window := windowOf(pid)
-	if window == 0 {
-		return
-	}
-	const minimize, restore = 6, 9
-	how := uintptr(restore)
-	if hide {
-		how = minimize
-	}
-	user32.NewProc("ShowWindow").Call(window, how)
-	if !hide {
-		bringBack(window)
-	}
 }
 
 // bringBack gives a window the keyboard. Windows only allows that to a program that shares input

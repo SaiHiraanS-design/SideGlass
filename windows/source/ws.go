@@ -63,54 +63,40 @@ func (w *wsConn) write(op byte, parts ...[]byte) error {
 
 func (w *wsConn) text(b []byte) error { return w.write(1, b) }
 
-// read returns the next message. Text is a command and binary is video.
-func (w *wsConn) read() (msg []byte, video bool, err error) {
-	started := false
+// read returns the next text message. The page only sends short, unsplit ones.
+func (w *wsConn) read() ([]byte, error) {
 	for {
 		var h [2]byte
 		if _, err := io.ReadFull(w.r, h[:]); err != nil {
-			return nil, false, err
+			return nil, err
 		}
-		n := uint64(h[1] & 127)
-		if n >= 126 {
-			e := make([]byte, 2+6*(n-126))
-			if _, err := io.ReadFull(w.r, e); err != nil {
-				return nil, false, err
+		n := int(h[1] & 127)
+		if n == 126 {
+			var e [2]byte
+			if _, err := io.ReadFull(w.r, e[:]); err != nil {
+				return nil, err
 			}
-			n = 0
-			for _, b := range e {
-				n = n<<8 | uint64(b)
-			}
+			n = int(binary.BigEndian.Uint16(e[:]))
 		}
-		if h[1]&128 == 0 || n > maxRecord || uint64(len(msg))+n > maxRecord {
-			return nil, false, errors.New("unexpected message")
+		if n == 127 || h[1]&128 == 0 || h[0]&128 == 0 {
+			return nil, errors.New("unexpected message")
 		}
 		b := make([]byte, 4+n)
 		if _, err := io.ReadFull(w.r, b); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		mask, body := b[:4], b[4:]
 		for i := range body {
-			body[i] ^= mask[i&3]
+			body[i] ^= mask[i%4]
 		}
-		switch op := h[0] & 15; op {
-		case 0, 1, 2: // big messages can arrive in pieces
-			if (op == 0) != started {
-				return nil, false, errors.New("unexpected message")
-			}
-			if op == 0 {
-				msg = append(msg, body...)
-			} else {
-				msg, video, started = body, op == 2, true
-			}
-			if h[0]&128 != 0 {
-				return msg, video, nil
-			}
+		switch h[0] & 15 {
+		case 1:
+			return body, nil
 		case 8:
-			return nil, false, io.EOF
+			return nil, io.EOF
 		case 9:
 			if err := w.write(10, body); err != nil {
-				return nil, false, err
+				return nil, err
 			}
 		}
 	}
